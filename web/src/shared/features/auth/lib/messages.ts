@@ -1,4 +1,4 @@
-import { ApiError } from "../../../lib/http";
+import { ApiError, NetworkError, NETWORK_ERROR_MESSAGE } from "../../../lib/http";
 
 const SESSION_ENDED: Record<string, string> = {
   session_replaced: "Tài khoản đã đăng nhập ở thiết bị khác",
@@ -13,7 +13,8 @@ export function sessionEndedMessage(code: string): string {
 }
 
 export function loginErrorMessage(error: unknown): string {
-  if (!(error instanceof ApiError)) return "Không kết nối được tới Main";
+  if (error instanceof NetworkError) return error.message;
+  if (!(error instanceof ApiError)) return NETWORK_ERROR_MESSAGE;
   if (error.code === "login_temporarily_locked") {
     const seconds = Number(error.details.retry_after_seconds ?? 0);
     const minutes = Math.max(1, Math.ceil(seconds / 60));

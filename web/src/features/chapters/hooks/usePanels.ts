@@ -1,14 +1,18 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 
+import { getAccessToken } from "../../../shared/features/auth";
+import { isClientError } from "../../../shared/lib/http";
 import { chapterApi } from "../api/chapterApi";
 import type { PagePanelItem, PipelineTask } from "../types";
+import { MEDIA_URL_REFRESH_MS } from "./useChapters";
 
 export function useChapterPanels(chapterId: number) {
   return useQuery({
     queryKey: ["chapters", chapterId, "panels"],
     queryFn: () => chapterApi.listPanels(chapterId),
     enabled: Boolean(chapterId),
+    refetchInterval: MEDIA_URL_REFRESH_MS,
   });
 }
 
@@ -17,13 +21,14 @@ export function usePagePanels(pageId: number | null) {
     queryKey: ["chapter-pages", pageId, "panels"],
     queryFn: () => (pageId ? chapterApi.listPagePanels(pageId) : Promise.resolve([])),
     enabled: Boolean(pageId),
+    refetchInterval: MEDIA_URL_REFRESH_MS,
   });
 }
 
 export function useTriggerExtractPanels(chapterId: number) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: () => chapterApi.triggerExtractPanels(chapterId),
+    mutationFn: (pageIds?: number[]) => chapterApi.triggerExtractPanels(chapterId, pageIds),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["chapters", chapterId] });
       queryClient.invalidateQueries({ queryKey: ["chapters", chapterId, "panels"] });
@@ -63,46 +68,114 @@ export function useReorderPanels(chapterId: number) {
   });
 }
 
-export function useTaskProgress(taskId: string | null, onCompleted?: () => void) {
+export function useDeletePanel(chapterId: number) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (panelId: number) => chapterApi.deletePanel(chapterId, panelId),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["chapters", chapterId, "panels"] });
+      queryClient.invalidateQueries({ queryKey: ["chapters", chapterId, "dialogues"] });
+    },
+  });
+}
+
+const FAILED_STATUSES = new Set(["error", "failed", "cancelled"]);
+
+/**
+ * Theo dõi tiến độ 1 task: WebSocket thời gian thực + polling dự phòng.
+ * onCompleted / onFailed được gọi đúng 1 lần cho mỗi task (dù cả 2 kênh cùng báo).
+ */
+export function useTaskProgress(
+  taskId: string | null,
+  onCompleted?: (task: PipelineTask) => void,
+  onFailed?: (message: string) => void,
+) {
   const [task, setTask] = useState<PipelineTask | null>(null);
+  // WebSocket đang mở thì không cần polling (tránh mỗi 2 giây 1 truy vấn DB thừa)
+  const [wsOpen, setWsOpen] = useState(false);
   const onCompletedRef = useRef(onCompleted);
+  const onFailedRef = useRef(onFailed);
+  const finishedTaskRef = useRef<string | null>(null);
 
   useEffect(() => {
     onCompletedRef.current = onCompleted;
-  }, [onCompleted]);
+    onFailedRef.current = onFailed;
+  }, [onCompleted, onFailed]);
 
-  // 1. Polling fallback query
+  const isFinished = task?.status === "completed" || FAILED_STATUSES.has(task?.status ?? "");
+
+  const handleStatus = (
+    status: string | undefined,
+    errorMessage?: string | null,
+    data?: Partial<PipelineTask>,
+  ) => {
+    if (!taskId || finishedTaskRef.current === taskId) return;
+    if (status === "completed") {
+      finishedTaskRef.current = taskId;
+      onCompletedRef.current?.({ ...(data as PipelineTask), task_id: taskId });
+    } else if (status && FAILED_STATUSES.has(status)) {
+      finishedTaskRef.current = taskId;
+      onFailedRef.current?.(errorMessage || "Tác vụ thất bại");
+    }
+  };
+
+  // 1. Polling dự phòng (khi WebSocket không kết nối được)
   const query = useQuery({
     queryKey: ["tasks", taskId],
     queryFn: () => (taskId ? chapterApi.getTask(taskId) : null),
-    enabled: Boolean(taskId && task?.status !== "completed" && task?.status !== "error"),
-    refetchInterval: 1200,
+    enabled: Boolean(taskId) && !isFinished,
+    // Lỗi 4xx (bị xoá khỏi dự án, task / chapter không còn): dừng hỏi, không lặp vô hạn
+    refetchInterval: (q) => (wsOpen || isClientError(q.state.error) ? false : 2000),
   });
+  const refetchTaskRef = useRef(query.refetch);
+  refetchTaskRef.current = query.refetch;
 
   useEffect(() => {
     if (query.data) {
       setTask(query.data);
-      if (query.data.status === "completed") {
-        onCompletedRef.current?.();
-      }
+      handleStatus(query.data.status, query.data.error_message, query.data);
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [query.data]);
 
-  // 2. WebSocket thời gian thực
+  // Không còn xem được task (mất quyền / task, chapter đã bị xoá): kết thúc theo dõi và báo rõ lý do
+  // thay vì để thanh tiến độ treo mãi ở "đang xử lý".
+  useEffect(() => {
+    const error = query.error;
+    if (!taskId || !isClientError(error)) return;
+    const message =
+      error.status === 403 || error.status === 404
+        ? "Không còn theo dõi được tác vụ: bạn không còn quyền truy cập, hoặc tác vụ / chapter đã bị xoá."
+        : error.message;
+    setTask((prev) => (prev ? { ...prev, status: "error", error_message: message } : prev));
+    handleStatus("error", message);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [query.error, taskId]);
+
+  // 2. WebSocket thời gian thực (token qua query string vì trình duyệt không gửi được header)
   useEffect(() => {
     if (!taskId) {
       setTask(null);
+      setWsOpen(false);
       return;
     }
 
     const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
-    const host = window.location.host;
-    const wsUrl = `${protocol}//${host}/api/v1/ws/tasks/${taskId}`;
+    const token = getAccessToken();
+    const wsUrl = `${protocol}//${window.location.host}/api/v1/ws/tasks/${taskId}${
+      token ? `?token=${encodeURIComponent(token)}` : ""
+    }`;
 
     let ws: WebSocket | null = null;
     try {
       ws = new WebSocket(wsUrl);
-
+      ws.onopen = () => {
+        setWsOpen(true);
+        // Task có thể đã xong trước khi WebSocket kịp đăng ký: hỏi trạng thái 1 lần
+        void refetchTaskRef.current();
+      };
+      ws.onclose = () => setWsOpen(false);
+      ws.onerror = () => setWsOpen(false);
       ws.onmessage = (event) => {
         try {
           const data = JSON.parse(event.data);
@@ -123,23 +196,23 @@ export function useTaskProgress(taskId: string | null, onCompleted?: () => void)
             error_message: data.error_message,
             result: data.result,
           }));
-
-          if (data.status === "completed") {
-            onCompletedRef.current?.();
-          }
+          handleStatus(data.status, data.error_message, data);
         } catch {
-          // ignore parse errors
+          // bỏ qua message không phải JSON
         }
       };
     } catch {
-      // ws error -> query polling will handle
+      // Không mở được WebSocket -> polling vẫn chạy
     }
 
     return () => {
       if (ws) {
+        ws.onclose = null;
         ws.close();
       }
+      setWsOpen(false);
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [taskId]);
 
   return task;

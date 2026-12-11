@@ -6,15 +6,18 @@ import {
   PageHeader,
   UsersIcon,
   useAuth,
+  errorMessage,
+  LoadError,
+  shouldShowLoadError,
 } from "@crt/shared";
-import { Alert, Breadcrumb, Button, Spin, Tabs, Tag } from "antd";
+import { Alert, App, Breadcrumb, Button, Spin, Tabs, Tag } from "antd";
 import { useMemo } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 
 import { ChapterListTab } from "../../chapters";
 import { ProjectMembersTab } from "../components/ProjectMembersTab";
 import { ProjectSettingsTab } from "../components/ProjectSettingsTab";
-import { useProject } from "../hooks/useProjects";
+import { useProject, useRestoreProject } from "../hooks/useProjects";
 import {
   AUTOMATION_LEVEL_LABELS,
   COMIC_TYPE_LABELS,
@@ -28,21 +31,40 @@ export function ProjectDetailPage() {
   const projectId = Number(id);
   const projectQuery = useProject(projectId);
   const project = projectQuery.data;
+  const restoreProject = useRestoreProject();
+  const { message } = App.useApp();
+  const isArchived = Boolean(project?.deleted_at);
 
-  const canManage = useMemo(() => {
+  const canRestore = useMemo(() => {
     if (!actor || !project) return false;
-    return actor.system_role === "admin" || project.my_role === "owner";
+    return actor.system_role === "admin" || actor.system_role === "root" || project.my_role === "owner";
   }, [actor, project]);
 
+  // Dự án đã lưu trữ chỉ được xem; muốn sửa phải khôi phục trước (D061)
+  const canManage = useMemo(() => {
+    if (!actor || !project || isArchived) return false;
+    return actor.system_role === "admin" || project.my_role === "owner";
+  }, [actor, project, isArchived]);
+
   const canEdit = useMemo(() => {
-    if (!actor || !project) return false;
+    if (!actor || !project || isArchived) return false;
     return (
       actor.system_role === "admin" ||
       actor.system_role === "root" ||
       project.my_role === "owner" ||
       project.my_role === "member"
     );
-  }, [actor, project]);
+  }, [actor, project, isArchived]);
+
+  const handleRestore = async () => {
+    try {
+      await restoreProject.mutateAsync(projectId);
+      message.success("Đã khôi phục dự án");
+      projectQuery.refetch();
+    } catch (err) {
+      message.error(errorMessage(err));
+    }
+  };
 
   if (projectQuery.isLoading) {
     return (
@@ -52,20 +74,15 @@ export function ProjectDetailPage() {
     );
   }
 
-  if (projectQuery.isError || !project) {
+  if (shouldShowLoadError(projectQuery.error, Boolean(project)) || !project) {
     return (
-      <div style={{ padding: 24 }}>
-        <Alert
-          type="error"
-          message="Không tìm thấy dự án"
-          description="Dự án không tồn tại hoặc bạn không có quyền truy cập."
-          action={
-            <Button type="primary" onClick={() => navigate("/projects")}>
-              Quay lại danh sách dự án
-            </Button>
-          }
-        />
-      </div>
+      <LoadError
+        error={projectQuery.error}
+        notFoundTitle="Không mở được dự án"
+        backLabel="Quay lại danh sách dự án"
+        onBack={() => navigate("/projects")}
+        onRetry={() => void projectQuery.refetch()}
+      />
     );
   }
 
@@ -78,7 +95,9 @@ export function ProjectDetailPage() {
           <span>Danh sách Tập truyện</span>
         </span>
       ),
-      children: (
+      children: isArchived ? (
+        <Alert type="info" showIcon message="Khôi phục dự án để xem và làm việc với các tập truyện." />
+      ) : (
         <ChapterListTab
           projectId={projectId}
           canEdit={canEdit}
@@ -153,7 +172,24 @@ export function ProjectDetailPage() {
         }
       />
 
-      <Tabs defaultActiveKey="overview" items={items} />
+      {isArchived && (
+        <Alert
+          type="warning"
+          showIcon
+          style={{ marginBottom: 16 }}
+          message="Dự án đã được lưu trữ"
+          description="Dự án chỉ xem được. Khôi phục để tiếp tục chỉnh sửa, mời thành viên và làm việc với các tập truyện."
+          action={
+            canRestore ? (
+              <Button type="primary" loading={restoreProject.isPending} onClick={handleRestore}>
+                Khôi phục dự án
+              </Button>
+            ) : undefined
+          }
+        />
+      )}
+
+      <Tabs defaultActiveKey="chapters" items={items} />
     </>
   );
 }

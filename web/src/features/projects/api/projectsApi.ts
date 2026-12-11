@@ -29,6 +29,8 @@ export const projectsApi = {
 
   delete: (id: number) => http.delete<void>(`/v1/projects/${id}`),
 
+  restore: (id: number) => http.post<Project>(`/v1/projects/${id}/restore`),
+
   listMembers: (projectId: number) =>
     http.get<ProjectMember[]>(`/v1/projects/${projectId}/members`),
 

@@ -1,4 +1,4 @@
-import { errorMessage, getAccessToken } from "@crt/shared";
+import { errorMessage } from "@crt/shared";
 import { Button, Card, Image, message, Popconfirm, Space, Tag, Tooltip } from "antd";
 
 import { useDeletePage } from "../hooks/useChapters";
@@ -56,8 +56,7 @@ export function PageThumbnailCard({
     >
       <div style={{ position: "relative", textAlign: "center", background: "#000", borderRadius: 4, overflow: "hidden" }}>
         {(() => {
-          const token = getAccessToken();
-          const imageUrl = token ? `${page.file_url}?token=${encodeURIComponent(token)}` : page.file_url;
+          const imageUrl = page.file_url;
           return (
             <Image
               src={imageUrl}

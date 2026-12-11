@@ -1,4 +1,4 @@
-import { errorMessage, getAccessToken, GripVerticalIcon, TrashIcon } from "@crt/shared";
+import { errorMessage, GripVerticalIcon, TrashIcon } from "@crt/shared";
 import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import { Button, Card, Image, message, Popconfirm, Tag, Tooltip } from "antd";
@@ -48,8 +48,7 @@ export function SortablePageThumbnailCard({
     return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
   };
 
-  const token = getAccessToken();
-  const imageUrl = token ? `${page.file_url}?token=${encodeURIComponent(token)}` : page.file_url;
+  const imageUrl = page.file_url;
 
   const style: React.CSSProperties = {
     transform: CSS.Transform.toString(transform),

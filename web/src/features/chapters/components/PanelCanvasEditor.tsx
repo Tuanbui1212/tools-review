@@ -13,10 +13,11 @@ import {
   ZoomInOutlined,
   ZoomOutOutlined,
 } from "@ant-design/icons";
-import { getAccessToken } from "@crt/shared";
+import { ApiError, errorMessage } from "@crt/shared";
 import { Button, Card, Empty, message, Modal, Space, Tag, Tooltip } from "antd";
 import React, { useEffect, useRef, useState } from "react";
 
+import { useMediaImage } from "../hooks/useMediaImage";
 import type { ChapterPage, ChapterPanel, PagePanelItem } from "../types";
 
 interface Props {
@@ -90,11 +91,38 @@ export const PanelCanvasEditor: React.FC<Props> = ({
   const [activeVertexIdx, setActiveVertexIdx] = useState<number | null>(null);
   const [origPolygonPoints, setOrigPolygonPoints] = useState<[number, number][] | null>(null);
 
-  // Sync khi page hoặc panels từ server thay đổi
+  const hasChangesRef = useRef(false);
+  hasChangesRef.current = hasChanges;
+  const syncedPageIdRef = useRef<number | undefined>(undefined);
+
+  // Ảnh nền trang: lỗi / hết hạn link / mất mạng -> báo rõ + thử lại
+  const pageImage = useMediaImage(page?.file_url);
+
+  // Còn thay đổi chưa lưu: trình duyệt hỏi lại trước khi đóng tab / F5 (mất mạng lúc lưu không mất việc)
   useEffect(() => {
+    if (!hasChanges) return;
+    const warn = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = "";
+    };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [hasChanges]);
+
+  // Sync khi đổi trang, hoặc khi panels từ server thay đổi mà người dùng chưa sửa gì.
+  // Cùng trang + đang có thay đổi chưa lưu: KHÔNG ghi đè (dữ liệu được tải lại định kỳ để lấy
+  // link ảnh mới, hoặc khi quyền / dữ liệu đổi ở nơi khác).
+  useEffect(() => {
+    if (syncedPageIdRef.current === page?.id && hasChangesRef.current) return;
+    syncedPageIdRef.current = page?.id;
+    syncFromServer(panels);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [panels, page?.id]);
+
+  function syncFromServer(list: typeof panels) {
     let initialBoxes: EditorBox[] = [];
-    if (panels && panels.length > 0) {
-      initialBoxes = panels.map((p, i) => ({
+    if (list && list.length > 0) {
+      initialBoxes = list.map((p, i) => ({
         id: p.id,
         _uid: p.id ? `panel-${p.id}` : `p-${i}-${Date.now()}`,
         panel_index_in_page: p.panel_index_in_page,
@@ -114,7 +142,7 @@ export const PanelCanvasEditor: React.FC<Props> = ({
     setHasChanges(false);
     setDrawModeType("none");
     setActivePolygonPoints([]);
-  }, [panels, page?.id]);
+  }
 
   // Ghi nhận một bước thao tác vào lịch sử Undo/Redo
   const pushHistory = (newBoxes: EditorBox[]) => {
@@ -431,10 +459,6 @@ export const PanelCanvasEditor: React.FC<Props> = ({
     );
   }
 
-  const token = getAccessToken();
-  const pageImageUrl = token
-    ? `/api/v1/chapters/${page.chapter_id}/pages/${page.id}/file?token=${encodeURIComponent(token)}`
-    : `/api/v1/chapters/${page.chapter_id}/pages/${page.id}/file`;
 
   // Thuật toán sắp xếp các khung theo vị trí toạ độ và hướng đọc
   const sortBoxesByReadingOrder = (list: EditorBox[]): EditorBox[] => {
@@ -734,9 +758,16 @@ export const PanelCanvasEditor: React.FC<Props> = ({
       }));
       await onSave(manualBoxes);
       message.success("Đã lưu các khung tranh thành công!");
+      // Hết thay đổi chưa lưu: danh sách khung mới từ server (có id mới, tải lại sau khi lưu)
+      // sẽ được đồng bộ vào canvas.
       setHasChanges(false);
-    } catch {
-      message.error("Lỗi khi lưu khung tranh");
+      hasChangesRef.current = false;
+    } catch (err) {
+      if (err instanceof ApiError && err.code === "cancelled") {
+        message.info(err.message);
+        return;
+      }
+      message.error(`Lỗi khi lưu khung tranh: ${errorMessage(err)}`);
     }
   };
 
@@ -964,15 +995,63 @@ export const PanelCanvasEditor: React.FC<Props> = ({
       >
         {/* Ảnh trang truyện nền */}
         <img
-          src={pageImageUrl}
+          src={pageImage.src}
+          onLoad={pageImage.onLoad}
+          onError={pageImage.onError}
           alt={`Page ${page.page_number}`}
           style={{
             width: "100%",
             height: "100%",
             display: "block",
             pointerEvents: "none",
+            visibility: pageImage.failed ? "hidden" : "visible",
           }}
         />
+
+        {/* Ảnh trang lỗi: báo rõ, vẫn sửa được khung theo toạ độ, có nút thử lại */}
+        {pageImage.failed && (
+          <div
+            style={{
+              position: "absolute",
+              inset: 0,
+              display: "flex",
+              alignItems: "flex-start",
+              justifyContent: "center",
+              paddingTop: 40,
+              background: "repeating-linear-gradient(45deg, #1b1b1b, #1b1b1b 12px, #222 12px, #222 24px)",
+              zIndex: 2,
+            }}
+          >
+            <div
+              onMouseDown={(e) => e.stopPropagation()}
+              style={{
+                transform: `scale(${1 / (scale || 1)})`,
+                transformOrigin: "top center",
+                background: "rgba(0,0,0,0.85)",
+                border: "1px solid #5c2223",
+                borderRadius: 8,
+                padding: "12px 16px",
+                textAlign: "center",
+                color: "#d9d9d9",
+                maxWidth: 360,
+              }}
+            >
+              <div style={{ fontWeight: 600, color: "#ff7875", marginBottom: 4 }}>
+                Không tải được ảnh trang {page.page_number}
+              </div>
+              <div style={{ fontSize: 12, marginBottom: 10 }}>
+                {page.file_url
+                  ? "Link ảnh hết hạn, mất kết nối, hoặc ảnh không còn trên Google Drive. Khung vẫn hiển thị theo toạ độ."
+                  : "Trang này không có link ảnh."}
+              </div>
+              {page.file_url && (
+                <Button size="small" onClick={pageImage.retry}>
+                  Thử lại
+                </Button>
+              )}
+            </div>
+          </div>
+        )}
 
         {/* Lớp SVG cho Khung Đa Giác & Đường vẽ đang dở */}
         <svg

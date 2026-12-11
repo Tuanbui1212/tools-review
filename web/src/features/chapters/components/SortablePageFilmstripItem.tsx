@@ -5,9 +5,10 @@ import {
 } from "@ant-design/icons";
 import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { Badge, Button, Image, Typography } from "antd";
+import { Badge, Button, Image, Tag, Tooltip, Typography } from "antd";
 import React from "react";
 
+import { brokenImageSvg } from "../hooks/useMediaImage";
 import type { ChapterPage } from "../types";
 
 const { Text } = Typography;
@@ -18,7 +19,6 @@ interface SortablePageFilmstripItemProps {
   panelCount: number;
   index: number;
   total: number;
-  token?: string | null;
   chapterId: number;
   canEdit?: boolean;
   onSelect: () => void;
@@ -32,8 +32,6 @@ export const SortablePageFilmstripItem: React.FC<SortablePageFilmstripItemProps>
   panelCount,
   index,
   total,
-  token,
-  chapterId,
   canEdit = true,
   onSelect,
   onMoveUp,
@@ -69,9 +67,8 @@ export const SortablePageFilmstripItem: React.FC<SortablePageFilmstripItemProps>
     userSelect: "none",
   };
 
-  const pageImgUrl = token
-    ? `/api/v1/chapters/${chapterId}/pages/${page.id}/file?token=${encodeURIComponent(token)}`
-    : `/api/v1/chapters/${chapterId}/pages/${page.id}/file`;
+  // URL có chữ ký do API trả về (không gắn access token lên URL)
+  const pageImgUrl = page.file_url;
 
   return (
     <div
@@ -104,6 +101,7 @@ export const SortablePageFilmstripItem: React.FC<SortablePageFilmstripItemProps>
           height={46}
           style={{ objectFit: "cover", borderRadius: 4 }}
           preview={false}
+          fallback={brokenImageSvg("Lỗi", 46)}
         />
 
         <div style={{ minWidth: 0, flex: 1 }}>
@@ -113,6 +111,13 @@ export const SortablePageFilmstripItem: React.FC<SortablePageFilmstripItemProps>
           <Text type="secondary" style={{ fontSize: 11 }}>
             {page.width}x{page.height}
           </Text>
+          {page.panel_status === "error" && (
+            <Tooltip title={`Cắt khung lỗi sau 3 lần thử: ${page.panel_error || "không rõ"}`}>
+              <Tag color="error" style={{ marginLeft: 6, fontSize: 10, lineHeight: "16px" }}>
+                Lỗi
+              </Tag>
+            </Tooltip>
+          )}
         </div>
       </div>
 

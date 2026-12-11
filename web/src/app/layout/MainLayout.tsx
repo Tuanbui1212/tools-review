@@ -8,6 +8,8 @@ import {
 } from "@crt/shared";
 import { Outlet, useLocation, useNavigate } from "react-router-dom";
 
+import { ConnectionBanner } from "./ConnectionBanner";
+
 export function MainLayout() {
   const { user } = useAuth();
   const navigate = useNavigate();
@@ -35,6 +37,7 @@ export function MainLayout() {
       footer="M01 · M02 · Nền tảng & Dự án"
       pageKey={pathname}
     >
+      <ConnectionBanner />
       <Outlet />
     </AppShell>
   );

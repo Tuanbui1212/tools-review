@@ -30,6 +30,7 @@ import {
   useDeleteProject,
   useMyInvitations,
   useProjectList,
+  useRestoreProject,
 } from "../hooks/useProjects";
 import {
   AUTOMATION_LEVEL_LABELS,
@@ -92,6 +93,7 @@ export function ProjectsPage() {
 
   const invitationsQuery = useMyInvitations();
   const deleteProject = useDeleteProject();
+  const restoreProject = useRestoreProject();
 
   const pendingInvitesCount = invitationsQuery.data?.length ?? 0;
 
@@ -99,6 +101,15 @@ export function ProjectsPage() {
     try {
       await deleteProject.mutateAsync(project.id);
       message.success(`Đã lưu trữ dự án "${project.name}"`);
+    } catch (err) {
+      message.error(errorMessage(err));
+    }
+  };
+
+  const handleRestore = async (project: Project) => {
+    try {
+      await restoreProject.mutateAsync(project.id);
+      message.success(`Đã khôi phục dự án "${project.name}"`);
     } catch (err) {
       message.error(errorMessage(err));
     }
@@ -347,13 +358,23 @@ export function ProjectsPage() {
                     >
                       Vào dự án
                     </Button>
-                    {canManage && (
+                    {canManage && !isArchived && (
                       <Button
                         size="small"
                         onClick={() => handleEdit(record)}
                       >
                         Sửa
                       </Button>
+                    )}
+                    {canManage && isArchived && (
+                      <Popconfirm
+                        title="Khôi phục dự án này?"
+                        okText="Khôi phục"
+                        cancelText="Huỷ"
+                        onConfirm={() => handleRestore(record)}
+                      >
+                        <Button size="small">Khôi phục</Button>
+                      </Popconfirm>
                     )}
                     {canManage && !isArchived && (
                       <Popconfirm

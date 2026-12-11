@@ -5,3 +5,4 @@ export { FilmStrip } from "./FilmStrip";
 export * from "./icons";
 export { PageHeader } from "./PageHeader";
 export { StatCard, type Tone } from "./StatCard";
+export { LoadError, shouldShowLoadError } from "./LoadError";

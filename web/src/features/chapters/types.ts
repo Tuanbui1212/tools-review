@@ -23,6 +23,9 @@ export interface ChapterPage {
   mime_type: string;
   file_hash: string;
   is_duplicate_hash: boolean;
+  /** Kết quả cắt khung lần gần nhất: null (chưa cắt) | "ok" | "error" */
+  panel_status?: "ok" | "error" | null;
+  panel_error?: string | null;
   file_url: string;
   created_at: string;
 }
@@ -74,6 +77,9 @@ export interface ChapterPanel {
   image_path?: string | null;
   image_url?: string | null;
   google_drive_file_id?: string | null;
+  /** Kết quả OCR lời thoại lần gần nhất: null (chưa đọc) | "ok" | "error" */
+  ocr_status?: "ok" | "error" | null;
+  ocr_error?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -103,4 +109,60 @@ export interface PipelineTask {
   result?: any;
   error_message?: string | null;
 }
+
+export type DialogueKind = "speech" | "thought" | "narration" | "sfx";
+
+export interface PanelDialogue {
+  id: number;
+  chapter_id: number;
+  chapter_page_id: number;
+  chapter_panel_id: number;
+  dialogue_order: number;
+  bbox_x: number;
+  bbox_y: number;
+  bbox_width: number;
+  bbox_height: number;
+  polygon_points?: [number, number][] | null;
+  kind: DialogueKind;
+  source_text: string;
+  clean_text: string;
+  ocr_confidence: number;
+  ocr_engine: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface PanelDialogueItem {
+  id?: number;
+  dialogue_order: number;
+  bbox_x: number;
+  bbox_y: number;
+  bbox_width: number;
+  bbox_height: number;
+  polygon_points?: [number, number][] | null;
+  kind: DialogueKind;
+  clean_text: string;
+  source_text?: string;
+  ocr_confidence?: number;
+  ocr_engine?: string;
+}
+
+export interface DialogueExtractOptions {
+  ocr_engine?: "auto" | "vietocr" | "tesseract";
+  detect_sfx?: boolean;
+  apply_glossary?: boolean;
+  /** Chỉ đọc lại các khung này (vd. các khung lỗi) */
+  panel_ids?: number[];
+}
+
+export interface ProjectGlossary {
+  id: number;
+  project_id: number;
+  term_source: string;
+  term_target: string;
+  category: "character" | "skill" | "location" | "general";
+  created_at: string;
+  updated_at: string;
+}
+
 

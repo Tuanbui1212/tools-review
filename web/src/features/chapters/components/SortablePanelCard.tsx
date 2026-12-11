@@ -8,13 +8,13 @@ import { CSS } from "@dnd-kit/utilities";
 import { Button, Card, Image, Tag } from "antd";
 import React from "react";
 
+import { brokenImageSvg } from "../hooks/useMediaImage";
 import type { ChapterPanel } from "../types";
 
 interface SortablePanelCardProps {
   panel: ChapterPanel;
   index: number;
   total: number;
-  token?: string | null;
   chapterId: number;
   canEdit?: boolean;
   onMoveUp: () => void;
@@ -25,8 +25,6 @@ export const SortablePanelCard: React.FC<SortablePanelCardProps> = ({
   panel,
   index,
   total,
-  token,
-  chapterId,
   canEdit = true,
   onMoveUp,
   onMoveDown,
@@ -54,13 +52,8 @@ export const SortablePanelCard: React.FC<SortablePanelCardProps> = ({
     borderColor: isDragging ? "#1890ff" : "#303030",
   };
 
-  const panelImgUrl = panel.image_url
-    ? token
-      ? `${panel.image_url}?token=${encodeURIComponent(token)}`
-      : panel.image_url
-    : token
-      ? `/api/v1/chapters/${chapterId}/panels/${panel.id}/file?token=${encodeURIComponent(token)}`
-      : `/api/v1/chapters/${chapterId}/panels/${panel.id}/file`;
+  // URL có chữ ký do API trả về (không gắn access token lên URL)
+  const panelImgUrl = panel.image_url || brokenImageSvg("Chưa có ảnh", 60);
 
   return (
     <div ref={setNodeRef} style={style}>
@@ -90,7 +83,7 @@ export const SortablePanelCard: React.FC<SortablePanelCardProps> = ({
             width={60}
             height={60}
             style={{ objectFit: "contain", background: "#000", borderRadius: 4 }}
-            fallback="data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='60' height='60'><rect width='100%' height='100%' fill='%23262626'/><text x='50%' y='50%' fill='%23888' font-size='10' text-anchor='middle' alignment-baseline='middle'>No Image</text></svg>"
+            fallback={brokenImageSvg("Ảnh lỗi", 60)}
           />
 
           <div style={{ flex: 1, minWidth: 0 }}>

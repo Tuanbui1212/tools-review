@@ -65,6 +65,14 @@ export function useDeleteProject() {
   });
 }
 
+export function useRestoreProject() {
+  const onSuccess = useInvalidateProjects();
+  return useMutation({
+    mutationFn: (id: number) => projectsApi.restore(id),
+    onSuccess,
+  });
+}
+
 export function useProjectMembers(projectId: number) {
   return useQuery({
     queryKey: [...PROJECTS_KEY, projectId, "members"],

@@ -1,4 +1,11 @@
-import { http } from "@crt/shared";
+import {
+  ApiError,
+  http,
+  NETWORK_ERROR_MESSAGE,
+  NetworkError,
+  TIMEOUT_MESSAGE,
+  UPLOAD_TIMEOUT_MS,
+} from "@crt/shared";
 import { getAccessToken } from "../../../shared/features/auth";
 
 import type {
@@ -8,8 +15,12 @@ import type {
   ChapterPage,
   ChapterPanel,
   ChapterUpdatePayload,
+  DialogueExtractOptions,
   PagePanelItem,
+  PanelDialogue,
+  PanelDialogueItem,
   PipelineTask,
+  ProjectGlossary,
 } from "../types";
 
 export const chapterApi = {
@@ -87,17 +98,31 @@ export const chapterApi = {
             reject(new Error("Lỗi đọc dữ liệu phản hồi từ máy chủ"));
           }
         } else {
+          // Cùng kiểu lỗi với các API khác (ApiError có status + code) để giao diện xử lý chung
+          let body: { error?: { code?: string; message?: string; details?: Record<string, unknown> } } = {};
           try {
-            const errJson = JSON.parse(xhr.responseText);
-            reject(new Error(errJson.detail || errJson.error?.message || `Lỗi tải ảnh: ${xhr.status}`));
+            body = JSON.parse(xhr.responseText);
           } catch {
-            reject(new Error(`Lỗi tải ảnh lên máy chủ (${xhr.status})`));
+            // không phải JSON (lỗi proxy...)
           }
+          reject(
+            new ApiError(
+              xhr.status,
+              body.error?.code ?? "http_error",
+              body.error?.message ?? `Lỗi tải ảnh lên máy chủ (${xhr.status})`,
+              body.error?.details ?? {},
+            ),
+          );
         }
       };
 
+      // Mất mạng giữa chừng: Main tự dọn ảnh đã nhận dở, chỉ cần tải lên lại
       xhr.onerror = () => {
-        reject(new Error("Lỗi kết nối mạng khi tải ảnh"));
+        reject(new NetworkError("network_error", `${NETWORK_ERROR_MESSAGE} Ảnh chưa được lưu, hãy tải lên lại.`));
+      };
+      xhr.timeout = UPLOAD_TIMEOUT_MS;
+      xhr.ontimeout = () => {
+        reject(new NetworkError("timeout", TIMEOUT_MESSAGE));
       };
 
       xhr.send(formData);
@@ -120,8 +145,11 @@ export const chapterApi = {
 
   clearAllPages: (chapterId: number) => http.delete<void>(`/v1/chapters/${chapterId}/pages`),
 
-  triggerExtractPanels: (chapterId: number) =>
-    http.post<PipelineTask>(`/v1/chapters/${chapterId}/extract-panels`),
+  triggerExtractPanels: (chapterId: number, pageIds?: number[]) =>
+    http.post<PipelineTask>(
+      `/v1/chapters/${chapterId}/extract-panels`,
+      pageIds && pageIds.length > 0 ? { page_ids: pageIds } : undefined,
+    ),
 
   extractPagePanels: (chapterId: number, pageId: number) =>
     http.post<ChapterPanel[]>(`/v1/chapters/${chapterId}/pages/${pageId}/extract-panels`),
@@ -138,6 +166,82 @@ export const chapterApi = {
   reorderPanels: (chapterId: number, panelIds: number[]) =>
     http.put<ChapterPanel[]>(`/v1/chapters/${chapterId}/panels/reorder`, { panel_ids: panelIds }),
 
+  deletePanel: (chapterId: number, panelId: number) =>
+    http.delete<void>(`/v1/chapters/${chapterId}/panels/${panelId}`),
+
   getTask: (taskId: string) =>
     http.get<PipelineTask>(`/v1/tasks/${taskId}`),
+
+  cancelTask: (taskId: string) =>
+    http.post<PipelineTask>(`/v1/tasks/${taskId}/cancel`),
+
+  // Module 06: Nhận diện lời thoại & OCR
+  triggerExtractDialogues: (chapterId: number, options?: DialogueExtractOptions) =>
+    http.post<PipelineTask>(`/v1/chapters/${chapterId}/extract-dialogues`, options || {}),
+
+  extractSinglePageDialogues: (
+    chapterId: number,
+    pageId: number,
+    options?: DialogueExtractOptions,
+  ) =>
+    http.post<PanelDialogue[]>(
+      `/v1/chapters/${chapterId}/pages/${pageId}/extract-dialogues`,
+      options || {},
+    ),
+
+  extractSinglePanelDialogues: (
+    chapterId: number,
+    panelId: number,
+    options?: DialogueExtractOptions,
+  ) =>
+    http.post<PanelDialogue[]>(
+      `/v1/chapters/${chapterId}/panels/${panelId}/extract-dialogues`,
+      options || {},
+    ),
+
+  ocrBox: (
+    chapterId: number,
+    panelId: number,
+    box: {
+      bbox_x: number;
+      bbox_y: number;
+      bbox_width: number;
+      bbox_height: number;
+      ocr_engine?: string;
+      apply_glossary?: boolean;
+    },
+  ) =>
+    http.post<{ text: string; confidence: number; ocr_engine: string }>(
+      `/v1/chapters/${chapterId}/panels/${panelId}/ocr-box`,
+      box,
+    ),
+
+  listDialogues: (chapterId: number) =>
+    http.get<PanelDialogue[]>(`/v1/chapters/${chapterId}/dialogues`),
+
+  listPanelDialogues: (chapterId: number, panelId: number) =>
+    http.get<PanelDialogue[]>(`/v1/chapters/${chapterId}/panels/${panelId}/dialogues`),
+
+  updatePanelDialogues: (chapterId: number, panelId: number, dialogues: PanelDialogueItem[]) =>
+    http.put<PanelDialogue[]>(`/v1/chapters/${chapterId}/panels/${panelId}/dialogues`, { dialogues }),
+
+  deleteDialogue: (chapterId: number, dialogueId: number) =>
+    http.delete<void>(`/v1/chapters/${chapterId}/dialogues/${dialogueId}`),
+
+  listGlossaries: (projectId: number) =>
+    http.get<ProjectGlossary[]>(`/v1/projects/${projectId}/glossaries`),
+
+  createGlossary: (
+    projectId: number,
+    data: { term_source: string; term_target: string; category?: string },
+  ) => http.post<ProjectGlossary>(`/v1/projects/${projectId}/glossaries`, data),
+
+  updateGlossary: (
+    projectId: number,
+    glossaryId: number,
+    data: { term_source?: string; term_target?: string; category?: string },
+  ) => http.put<ProjectGlossary>(`/v1/projects/${projectId}/glossaries/${glossaryId}`, data),
+
+  deleteGlossary: (projectId: number, glossaryId: number) =>
+    http.delete<void>(`/v1/projects/${projectId}/glossaries/${glossaryId}`),
 };

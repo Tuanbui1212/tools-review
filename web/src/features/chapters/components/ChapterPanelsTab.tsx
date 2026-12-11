@@ -25,6 +25,7 @@ import {
   Empty,
   type MenuProps,
   message,
+  Modal,
   Popconfirm,
   Progress,
   Row,
@@ -32,11 +33,13 @@ import {
   Tag,
   Typography,
 } from "antd";
-import { getAccessToken } from "@crt/shared";
+import { ApiError, errorMessage } from "@crt/shared";
 import { useQueryClient } from "@tanstack/react-query";
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 
+import { chapterApi } from "../api/chapterApi";
 import { CHAPTER_QUERY_KEYS, useReorderPages } from "../hooks/useChapters";
+import { useChapterDialogues } from "../hooks/useDialogues";
 import {
   useChapterPanels,
   useExtractPagePanels,
@@ -46,7 +49,7 @@ import {
   useTriggerExtractPanels,
   useUpdatePagePanels,
 } from "../hooks/usePanels";
-import type { Chapter, ChapterPage, ChapterPanel, PagePanelItem } from "../types";
+import type { Chapter, ChapterPage, ChapterPanel, PagePanelItem, PipelineTask } from "../types";
 import { PanelCanvasEditor } from "./PanelCanvasEditor";
 import { SortablePageFilmstripItem } from "./SortablePageFilmstripItem";
 import { SortablePanelCard } from "./SortablePanelCard";
@@ -60,7 +63,6 @@ interface Props {
 }
 
 export const ChapterPanelsTab: React.FC<Props> = ({ chapter, pages, canEdit }) => {
-  const token = getAccessToken();
   const [selectedPageId, setSelectedPageId] = useState<number | null>(
     pages.length > 0 ? pages[0].id : null
   );
@@ -71,6 +73,36 @@ export const ChapterPanelsTab: React.FC<Props> = ({ chapter, pages, canEdit }) =
   // Queries
   const { data: chapterPanels = [], refetch: refetchChapterPanels } = useChapterPanels(chapter.id);
   const { data: pagePanels = [], refetch: refetchPagePanels } = usePagePanels(selectedPageId);
+  // Lời thoại (M06) gắn với panel: cắt lại / xoá panel sẽ xoá theo -> cần hỏi xác nhận trước
+  const { data: chapterDialogues = [], refetch: refetchDialogues } = useChapterDialogues(chapter.id);
+  const dialogueCountByPanel = useMemo(() => {
+    const map = new Map<number, number>();
+    for (const d of chapterDialogues) {
+      map.set(d.chapter_panel_id, (map.get(d.chapter_panel_id) || 0) + 1);
+    }
+    return map;
+  }, [chapterDialogues]);
+  const countDialogues = useCallback(
+    (panelIds: number[]) => panelIds.reduce((sum, id) => sum + (dialogueCountByPanel.get(id) || 0), 0),
+    [dialogueCountByPanel],
+  );
+  const confirmDialogueLoss = (count: number, action: string) =>
+    new Promise<boolean>((resolve) => {
+      if (count === 0) {
+        resolve(true);
+        return;
+      }
+      Modal.confirm({
+        title: `${action} sẽ xoá ${count} câu thoại`,
+        content:
+          "Các câu thoại đã nhận diện / chỉnh sửa ở bước Lời thoại (Module 06) của những khung tranh này sẽ bị xoá và không khôi phục được. Tiếp tục?",
+        okText: "Vẫn tiếp tục",
+        okButtonProps: { danger: true },
+        cancelText: "Huỷ",
+        onOk: () => resolve(true),
+        onCancel: () => resolve(false),
+      });
+    });
 
   // Mutations
   const queryClient = useQueryClient();
@@ -107,8 +139,8 @@ export const ChapterPanelsTab: React.FC<Props> = ({ chapter, pages, canEdit }) =
       queryClient.invalidateQueries({ queryKey: CHAPTER_QUERY_KEYS.pages(chapter.id) });
       queryClient.invalidateQueries({ queryKey: ["chapters", chapter.id, "panels"] });
       refetchChapterPanels();
-    } catch {
-      message.error("Lỗi khi lưu thứ tự trang");
+    } catch (err) {
+      message.error(`Lỗi khi lưu thứ tự trang: ${errorMessage(err)}`);
     }
   };
 
@@ -213,8 +245,8 @@ export const ChapterPanelsTab: React.FC<Props> = ({ chapter, pages, canEdit }) =
       setHasPanelOrderChanged(false);
       refetchChapterPanels();
       refetchPagePanels();
-    } catch {
-      message.error("Lỗi khi lưu thứ tự panel");
+    } catch (err) {
+      message.error(`Lỗi khi lưu thứ tự panel: ${errorMessage(err)}`);
     }
   };
 
@@ -250,15 +282,26 @@ export const ChapterPanelsTab: React.FC<Props> = ({ chapter, pages, canEdit }) =
   };
 
   // WebSocket / Polling progress
-  const handleCompleted = useCallback(() => {
-    message.success("Quá trình cắt khung tranh đã hoàn thành!");
+  const handleCompleted = useCallback((done: PipelineTask) => {
+    const failed: unknown[] = done?.result?.failed_pages ?? [];
+    if (failed.length > 0) {
+      message.warning(
+        `Cắt khung xong, nhưng có ${failed.length} trang lỗi sau 3 lần thử. Bấm "Cắt lại các trang lỗi".`,
+      );
+    } else {
+      message.success("Quá trình cắt khung tranh đã hoàn thành!");
+    }
     queryClient.invalidateQueries({ queryKey: ["chapters", chapter.id, "panels"] });
     queryClient.invalidateQueries({ queryKey: ["chapter-pages"] });
     refetchChapterPanels();
     refetchPagePanels();
   }, [chapter.id, queryClient, refetchChapterPanels, refetchPagePanels]);
 
-  const taskProgress = useTaskProgress(activeTaskId, handleCompleted);
+  const handleFailed = useCallback((errorText: string) => {
+    message.error(`Cắt khung tranh thất bại: ${errorText.split("\n")[0]}`);
+  }, []);
+
+  const taskProgress = useTaskProgress(activeTaskId, handleCompleted, handleFailed);
 
   const isProcessing =
     taskProgress?.status === "processing" ||
@@ -279,33 +322,71 @@ export const ChapterPanelsTab: React.FC<Props> = ({ chapter, pages, canEdit }) =
     return pages.find((p) => p.id === selectedPageId) || null;
   }, [pages, selectedPageId]);
 
+  const handleCancelTask = async () => {
+    if (!activeTaskId) return;
+    try {
+      await chapterApi.cancelTask(activeTaskId);
+      setActiveTaskId(null);
+      message.info("Đã huỷ tác vụ cắt khung tranh");
+      queryClient.invalidateQueries({ queryKey: ["chapters", chapter.id] });
+    } catch (err) {
+      message.error(`Không huỷ được tác vụ: ${errorMessage(err)}`);
+    }
+  };
+
+  // Trang cắt khung lỗi (sau 3 lần thử) -> cho cắt lại riêng các trang này
+  const failedPages = useMemo(() => pages.filter((p) => p.panel_status === "error"), [pages]);
+
+  const handleRetryFailedPages = async () => {
+    const ids = failedPages.map((p) => p.id);
+    const lost = countDialogues(chapterPanels.filter((p) => ids.includes(p.chapter_page_id)).map((p) => p.id));
+    if (!(await confirmDialogueLoss(lost, "Cắt lại các trang lỗi"))) return;
+    try {
+      const task = await extractMutation.mutateAsync(ids);
+      setActiveTaskId(task.task_id);
+      message.info(`Đang cắt lại ${ids.length} trang lỗi...`);
+    } catch (err) {
+      message.error(`Không thể cắt lại các trang lỗi: ${errorMessage(err)}`);
+    }
+  };
+
   const handleStartExtraction = async () => {
     try {
-      const task = await extractMutation.mutateAsync();
+      const task = await extractMutation.mutateAsync(undefined);
       setActiveTaskId(task.task_id);
       message.info("Đã gửi yêu cầu cắt khung tranh sang Worker AI...");
-    } catch {
-      message.error("Không thể khởi động tác vụ cắt khung");
+    } catch (err) {
+      message.error(`Không thể khởi động tác vụ cắt khung: ${errorMessage(err)}`);
     }
   };
 
   const handleExtractSinglePage = async () => {
     if (!selectedPageId) return;
+    const lost = countDialogues(pagePanels.map((p) => p.id));
+    if (!(await confirmDialogueLoss(lost, "Cắt lại trang này"))) return;
     try {
       await extractSinglePageMutation.mutateAsync();
       message.success(`Đã tự động cắt lại trang ${selectedPage?.page_number || ""} thành công!`);
       refetchChapterPanels();
       refetchPagePanels();
-    } catch {
-      message.error("Lỗi khi tự động cắt trang này");
+      refetchDialogues();
+    } catch (err) {
+      message.error(`Lỗi khi tự động cắt trang này: ${errorMessage(err)}`);
     }
   };
 
   const handleSavePagePanels = async (newPanels: PagePanelItem[]) => {
     if (!selectedPageId) return;
+    // Panel giữ nguyên id thì lời thoại được giữ; chỉ panel bị xoá mới mất lời thoại
+    const keptIds = new Set(newPanels.map((p) => p.id).filter(Boolean));
+    const removedIds = pagePanels.map((p) => p.id).filter((id) => !keptIds.has(id));
+    if (!(await confirmDialogueLoss(countDialogues(removedIds), "Xoá khung tranh"))) {
+      throw new ApiError(0, "cancelled", "Đã huỷ, chưa lưu thay đổi");
+    }
     await updatePageMutation.mutateAsync(newPanels);
     refetchChapterPanels();
     refetchPagePanels();
+    refetchDialogues();
   };
 
   return (
@@ -329,6 +410,11 @@ export const ChapterPanelsTab: React.FC<Props> = ({ chapter, pages, canEdit }) =
           </Col>
           <Col>
             <Space>
+              {canEdit && failedPages.length > 0 && (
+                <Button danger disabled={isProcessing} onClick={handleRetryFailedPages}>
+                  Cắt lại {failedPages.length} trang lỗi
+                </Button>
+              )}
               <Popconfirm
                 title={
                   chapterPanels.length > 0
@@ -337,7 +423,11 @@ export const ChapterPanelsTab: React.FC<Props> = ({ chapter, pages, canEdit }) =
                 }
                 description={
                   chapterPanels.length > 0
-                    ? `Hệ thống sẽ chạy lại thuật toán OpenCV và ghi đè lại toàn bộ khung tranh của ${pages.length} trang.`
+                    ? `Hệ thống sẽ chạy lại thuật toán OpenCV và ghi đè lại toàn bộ khung tranh của ${pages.length} trang.${
+                        chapterDialogues.length > 0
+                          ? ` ⚠ Toàn bộ ${chapterDialogues.length} câu thoại (Module 06) sẽ bị xoá.`
+                          : ""
+                      }`
                     : `Hệ thống sẽ chạy thuật toán OpenCV nhận diện và crop từng khung tranh của ${pages.length} trang.`
                 }
                 onConfirm={handleStartExtraction}
@@ -389,6 +479,20 @@ export const ChapterPanelsTab: React.FC<Props> = ({ chapter, pages, canEdit }) =
                   <Space style={{ marginBottom: 4 }}>
                     <Text strong>Tiến độ xử lý:</Text>
                     <Text>{taskProgress?.stage_message || "Đang xếp hàng chờ worker-ai..."}</Text>
+                    {canEdit && activeTaskId && (
+                      <Popconfirm
+                        title="Huỷ tác vụ cắt khung?"
+                        description="Khung tranh hiện có được giữ nguyên, kết quả đang cắt dở sẽ bị bỏ."
+                        okText="Huỷ tác vụ"
+                        okButtonProps={{ danger: true }}
+                        cancelText="Không"
+                        onConfirm={handleCancelTask}
+                      >
+                        <Button size="small" danger>
+                          Huỷ tác vụ
+                        </Button>
+                      </Popconfirm>
+                    )}
                   </Space>
                   <Progress
                     percent={taskProgress?.progress || 0}
@@ -461,7 +565,6 @@ export const ChapterPanelsTab: React.FC<Props> = ({ chapter, pages, canEdit }) =
                           panelCount={panelCount}
                           index={idx}
                           total={localPages.length}
-                          token={token}
                           chapterId={chapter.id}
                           canEdit={canEdit}
                           onSelect={() => setSelectedPageId(p.id)}
@@ -535,7 +638,6 @@ export const ChapterPanelsTab: React.FC<Props> = ({ chapter, pages, canEdit }) =
                         panel={panel}
                         index={idx}
                         total={localPanels.length}
-                        token={token}
                         chapterId={chapter.id}
                         canEdit={canEdit}
                         onMoveUp={() => handleMove(idx, idx - 1)}

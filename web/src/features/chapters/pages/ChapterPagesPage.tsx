@@ -1,5 +1,7 @@
 import {
   errorMessage,
+  LoadError,
+  shouldShowLoadError,
   UploadCloudIcon,
   useAuth,
 } from "@crt/shared";
@@ -39,6 +41,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 
 import { useProject } from "../../projects/hooks/useProjects";
+import { ChapterDialoguesTab } from "../components/ChapterDialoguesTab";
 import { ChapterPanelsTab } from "../components/ChapterPanelsTab";
 import { SortablePageThumbnailCard } from "../components/SortablePageThumbnailCard";
 import {
@@ -243,20 +246,19 @@ export function ChapterPagesPage() {
     );
   }
 
-  if (projectQuery.isError || chapterQuery.isError || !project || !chapter) {
+  const loadError = projectQuery.error ?? chapterQuery.error;
+  if (shouldShowLoadError(loadError, Boolean(project && chapter)) || !project || !chapter) {
     return (
-      <div style={{ padding: 24 }}>
-        <Alert
-          type="error"
-          message="Không tìm thấy tập truyện"
-          description="Tập truyện không tồn tại hoặc bạn không có quyền truy cập."
-          action={
-            <Button type="primary" onClick={() => navigate(`/projects/${projectId}`)}>
-              Quay lại dự án
-            </Button>
-          }
-        />
-      </div>
+      <LoadError
+        error={loadError}
+        notFoundTitle="Không mở được tập truyện"
+        backLabel="Quay lại dự án"
+        onBack={() => navigate(`/projects/${projectId}`)}
+        onRetry={() => {
+          void projectQuery.refetch();
+          void chapterQuery.refetch();
+        }}
+      />
     );
   }
 
@@ -614,6 +616,17 @@ export function ChapterPagesPage() {
             label: "2. Cắt khung tranh (Module 05)",
             children: (
               <ChapterPanelsTab
+                chapter={chapter}
+                pages={originalPages}
+                canEdit={canEdit}
+              />
+            ),
+          },
+          {
+            key: "dialogues",
+            label: "3. Nhận diện Lời thoại & OCR (Module 06)",
+            children: (
+              <ChapterDialoguesTab
                 chapter={chapter}
                 pages={originalPages}
                 canEdit={canEdit}

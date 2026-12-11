@@ -1,0 +1,1227 @@
+import {
+  BookOutlined,
+  FileImageOutlined,
+  PlusOutlined,
+  ReloadOutlined,
+  RobotOutlined,
+  SaveOutlined,
+} from "@ant-design/icons";
+import { errorMessage } from "@crt/shared";
+import {
+  closestCenter,
+  DndContext,
+  type DragEndEvent,
+  PointerSensor,
+  useSensor,
+  useSensors,
+} from "@dnd-kit/core";
+import {
+  arrayMove,
+  SortableContext,
+  verticalListSortingStrategy,
+} from "@dnd-kit/sortable";
+import {
+  Button,
+  Card,
+  Checkbox,
+  Empty,
+  message,
+  Alert,
+  Modal,
+  Popconfirm,
+  Progress,
+  Radio,
+  Space,
+  Tag,
+  Tooltip,
+} from "antd";
+import React, { useEffect, useMemo, useState } from "react";
+
+import {
+  useChapterDialogues,
+  useExtractSinglePageDialogues,
+  useExtractSinglePanelDialogues,
+  useOcrBox,
+  useTriggerExtractDialogues,
+  useUpdatePanelDialogues,
+} from "../hooks/useDialogues";
+import {
+  useChapterPanels,
+  useDeletePanel,
+  useReorderPanels,
+  useTaskProgress,
+} from "../hooks/usePanels";
+import type {
+  Chapter,
+  ChapterPage,
+  ChapterPanel,
+  PanelDialogueItem,
+} from "../types";
+import { DialogueCanvasViewer } from "./DialogueCanvasViewer";
+import { chapterApi } from "../api/chapterApi";
+import { DialogueGlossaryModal } from "./DialogueGlossaryModal";
+import { SortableDialogueCard } from "./SortableDialogueCard";
+import { SortableDialoguePanelItem } from "./SortableDialoguePanelItem";
+
+interface Props {
+  chapter: Chapter;
+  pages: ChapterPage[];
+  canEdit: boolean;
+}
+
+interface LocalPageGroup {
+  page: ChapterPage;
+  panels: ChapterPanel[];
+}
+
+const KIND_OPTIONS = [
+  { value: "speech", label: "🟢 Thoại (Speech)" },
+  { value: "thought", label: "🔵 Suy nghĩ (Thought)" },
+  { value: "narration", label: "🟡 Dẫn truyện (Narration)" },
+  { value: "sfx", label: "⚪ Hiệu ứng (SFX)" },
+];
+
+export const ChapterDialoguesTab: React.FC<Props> = ({ chapter, pages, canEdit }) => {
+  const [selectedPanelId, setSelectedPanelId] = useState<number | null>(null);
+  const [selectedDialogueIndex, setSelectedDialogueIndex] = useState<number | null>(null);
+
+  // Modal từ điển Glossary
+  const [isGlossaryModalOpen, setIsGlossaryModalOpen] = useState(false);
+
+  // Modal cấu hình OCR
+  const [isExtractModalOpen, setIsExtractModalOpen] = useState(false);
+  const [ocrEngine, setOcrEngine] = useState<"auto" | "vietocr" | "tesseract">("auto");
+  const [detectSfx, setDetectSfx] = useState(false);
+  const [applyGlossary, setApplyGlossary] = useState(true);
+
+  // Task tiến độ WebSocket
+  const [activeTaskId, setActiveTaskId] = useState<string | null>(null);
+
+  // Queries
+  const { data: panels = [], refetch: refetchPanels } = useChapterPanels(chapter.id);
+  const { data: allChapterDialogues = [], refetch: refetchChapterDialogues } =
+    useChapterDialogues(chapter.id);
+
+  // Mutations
+  const extractMutation = useTriggerExtractDialogues(chapter.id);
+  const extractPageMutation = useExtractSinglePageDialogues(chapter.id);
+  const extractPanelMutation = useExtractSinglePanelDialogues(chapter.id);
+  const updateDialoguesMutation = useUpdatePanelDialogues(chapter.id, selectedPanelId || 0);
+  const reorderPanelsMutation = useReorderPanels(chapter.id);
+  const deletePanelMutation = useDeletePanel(chapter.id);
+  const ocrBoxMutation = useOcrBox(chapter.id, selectedPanelId);
+
+  // Trạng thái quét đơn trang & đơn khung
+  const [rescanningPageId, setRescanningPageId] = useState<number | null>(null);
+  const [rescanningPanelId, setRescanningPanelId] = useState<number | null>(null);
+
+  // Trạng thái quét riêng 1 bong bóng thoại (mặc định tự quét khi vẽ luôn OFF theo yêu cầu)
+  const [ocrRunningIndex, setOcrRunningIndex] = useState<number | null>(null);
+  const [autoOcrOnDraw, setAutoOcrOnDraw] = useState(false);
+
+  // Hỏi xác nhận trước thao tác làm mất lời thoại đã nhận diện / chỉnh sửa
+  const confirmDialogueLoss = (count: number, title: string, content: string) =>
+    new Promise<boolean>((resolve) => {
+      if (count === 0) {
+        resolve(true);
+        return;
+      }
+      Modal.confirm({
+        title,
+        content,
+        okText: "Vẫn tiếp tục",
+        okButtonProps: { danger: true },
+        cancelText: "Huỷ",
+        onOk: () => resolve(true),
+        onCancel: () => resolve(false),
+      });
+    });
+
+  // Xóa khung tranh thừa
+  // (Nút xoá đã có Popconfirm cảnh báo mất câu thoại trong SortableDialoguePanelItem)
+  const handleDeletePanel = async (panelId: number, panelIndex: number) => {
+    try {
+      message.loading({ content: `Đang xóa khung #${panelIndex}...`, key: "del-panel" });
+      await deletePanelMutation.mutateAsync(panelId);
+      message.success({ content: `Đã xóa khung #${panelIndex}!`, key: "del-panel" });
+      if (selectedPanelId === panelId) {
+        setSelectedPanelId(null);
+      }
+      refetchPanels();
+      refetchChapterDialogues();
+    } catch (err) {
+      message.error({ content: `Lỗi khi xóa khung: ${errorMessage(err)}`, key: "del-panel" });
+    }
+  };
+
+  const handleRescanPage = async (pageId: number, pageNumber: number) => {
+    const count = panels
+      .filter((p) => p.chapter_page_id === pageId)
+      .reduce((sum, p) => sum + (dialogueCountByPanel.get(p.id) || 0), 0);
+    const ok = await confirmDialogueLoss(
+      count,
+      `Quét lại Trang ${pageNumber} sẽ ghi đè ${count} câu thoại`,
+      "Khung tranh của trang được cắt lại và toàn bộ câu thoại hiện có của trang (kể cả phần đã sửa tay) sẽ bị thay bằng kết quả mới.",
+    );
+    if (!ok) return;
+    try {
+      setRescanningPageId(pageId);
+      message.loading({ content: `Đang xác định lại khung và quét chữ Trang ${pageNumber}...`, key: "rescan-op" });
+      await extractPageMutation.mutateAsync({
+        pageId,
+        options: {
+          ocr_engine: ocrEngine,
+          detect_sfx: detectSfx,
+          apply_glossary: applyGlossary,
+        },
+      });
+      message.success({ content: `Đã xác định lại khung và quét chữ Trang ${pageNumber} thành công!`, key: "rescan-op" });
+      refetchPanels();
+      refetchChapterDialogues();
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : "Không xác định";
+      message.error({ content: `Lỗi khi quét lại trang: ${msg}`, key: "rescan-op" });
+    } finally {
+      setRescanningPageId(null);
+    }
+  };
+
+  const handleRescanPanel = async (panelId: number, panelIndex: number) => {
+    const count = dialogueCountByPanel.get(panelId) || 0;
+    const ok = await confirmDialogueLoss(
+      count,
+      `Quét lại Khung #${panelIndex} sẽ ghi đè ${count} câu thoại`,
+      "Các câu thoại hiện có của khung này (kể cả phần đã sửa tay) sẽ bị thay bằng kết quả OCR mới.",
+    );
+    if (!ok) return;
+    try {
+      setRescanningPanelId(panelId);
+      setSelectedPanelId(panelId);
+      message.loading({ content: `Đang quét lại chữ trong Khung #${panelIndex}...`, key: "rescan-op" });
+      const newDialogues = await extractPanelMutation.mutateAsync({
+        panelId,
+        options: {
+          ocr_engine: ocrEngine,
+          detect_sfx: detectSfx,
+          apply_glossary: applyGlossary,
+        },
+      });
+      message.success({ content: `Đã quét lại chữ Khung #${panelIndex} thành công!`, key: "rescan-op" });
+      if (newDialogues && Array.isArray(newDialogues)) {
+        setLocalDialogues(
+          newDialogues.map((d) => ({
+            id: d.id,
+            dialogue_order: d.dialogue_order,
+            bbox_x: d.bbox_x,
+            bbox_y: d.bbox_y,
+            bbox_width: d.bbox_width,
+            bbox_height: d.bbox_height,
+            polygon_points: d.polygon_points,
+            kind: d.kind,
+            clean_text: d.clean_text,
+            source_text: d.source_text,
+            ocr_confidence: d.ocr_confidence,
+            ocr_engine: d.ocr_engine,
+          }))
+        );
+      }
+      refetchChapterDialogues();
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : "Không xác định";
+      message.error({ content: `Lỗi khi quét lại chữ: ${msg}`, key: "rescan-op" });
+    } finally {
+      setRescanningPanelId(null);
+    }
+  };
+
+  // Bản đồ trang: pageId -> ChapterPage
+  const pageMap = useMemo(() => {
+    const map = new Map<number, ChapterPage>();
+    for (const page of pages) {
+      map.set(page.id, page);
+    }
+    return map;
+  }, [pages]);
+
+  // Cấu trúc phân cấp Cha (Trang) -> Con (Các khung tranh trong trang)
+  const [localGroups, setLocalGroups] = useState<LocalPageGroup[]>([]);
+  const [hasPanelOrderChanged, setHasPanelOrderChanged] = useState(false);
+
+  // Cập nhật cấu trúc nhóm từ remote panels & pages
+  useEffect(() => {
+    const groups: LocalPageGroup[] = [];
+    for (const page of pages) {
+      const pagePanels = panels
+        .filter((p) => p.chapter_page_id === page.id)
+        .sort((a, b) => a.panel_index_in_page - b.panel_index_in_page);
+      if (pagePanels.length > 0) {
+        groups.push({ page, panels: pagePanels });
+      }
+    }
+    setLocalGroups(groups);
+    setHasPanelOrderChanged(false);
+  }, [pages, panels]);
+
+  // Tự động chọn panel đầu tiên khi danh sách panels tải xong
+  useEffect(() => {
+    if (localGroups.length > 0 && selectedPanelId === null) {
+      const firstPanel = localGroups[0].panels[0];
+      if (firstPanel) {
+        setSelectedPanelId(firstPanel.id);
+      }
+    }
+  }, [localGroups, selectedPanelId]);
+
+  // Sensor hỗ trợ kéo thả dnd-kit
+  const sensors = useSensors(
+    useSensor(PointerSensor, {
+      activationConstraint: {
+        distance: 5,
+      },
+    })
+  );
+
+  // Đổi thứ tự khi kéo thả trong 1 trang
+  const handleDragEndPanels = (event: DragEndEvent, pageId: number) => {
+    const { active, over } = event;
+    if (!over || active.id === over.id) return;
+
+    setLocalGroups((prevGroups) =>
+      prevGroups.map((g) => {
+        if (g.page.id !== pageId) return g;
+        const oldIdx = g.panels.findIndex((p) => p.id === active.id);
+        const newIdx = g.panels.findIndex((p) => p.id === over.id);
+        if (oldIdx === -1 || newIdx === -1) return g;
+
+        const reordered = arrayMove(g.panels, oldIdx, newIdx).map((p, idx) => ({
+          ...p,
+          panel_index_in_page: idx + 1,
+        }));
+        return { ...g, panels: reordered };
+      })
+    );
+    setHasPanelOrderChanged(true);
+  };
+
+  // Đổi thứ tự qua nút bấm Mũi tên Lên / Xuống
+  const handleMovePanel = (pageId: number, fromIdx: number, toIdx: number) => {
+    setLocalGroups((prevGroups) =>
+      prevGroups.map((g) => {
+        if (g.page.id !== pageId) return g;
+        if (toIdx < 0 || toIdx >= g.panels.length) return g;
+
+        const reordered = arrayMove(g.panels, fromIdx, toIdx).map((p, idx) => ({
+          ...p,
+          panel_index_in_page: idx + 1,
+        }));
+        return { ...g, panels: reordered };
+      })
+    );
+    setHasPanelOrderChanged(true);
+  };
+
+  // Xác nhận lưu thứ tự khung tranh mới vào database
+  const handleSavePanelOrder = async () => {
+    const allPanelIds = localGroups.flatMap((g) => g.panels.map((p) => p.id));
+    try {
+      await reorderPanelsMutation.mutateAsync(allPanelIds);
+      message.success("Đã lưu sắp xếp thứ tự khung tranh thành công!");
+      setHasPanelOrderChanged(false);
+      refetchPanels();
+      refetchChapterDialogues();
+    } catch (err) {
+      message.error(`Lỗi khi lưu thứ tự khung tranh: ${errorMessage(err)}`);
+    }
+  };
+
+  // Huỷ bỏ sắp xếp, hoàn lại trạng thái ban đầu
+  const handleResetPanelOrder = () => {
+    const groups: LocalPageGroup[] = [];
+    for (const page of pages) {
+      const pagePanels = panels
+        .filter((p) => p.chapter_page_id === page.id)
+        .sort((a, b) => a.panel_index_in_page - b.panel_index_in_page);
+      if (pagePanels.length > 0) {
+        groups.push({ page, panels: pagePanels });
+      }
+    }
+    setLocalGroups(groups);
+    setHasPanelOrderChanged(false);
+  };
+
+  // Danh sách thoại đang sửa cục bộ của Panel được chọn
+  const [localDialogues, setLocalDialogues] = useState<PanelDialogueItem[]>([]);
+  const [isDirty, setIsDirty] = useState(false);
+
+  // Bản đồ thoại theo panel để lấy tức thì từ RAM (0ms) mà không phải đợi request mạng
+  const dialoguesByPanelId = useMemo(() => {
+    const map = new Map<number, typeof allChapterDialogues[0][]>();
+    for (const d of allChapterDialogues) {
+      const list = map.get(d.chapter_panel_id) || [];
+      list.push(d);
+      map.set(d.chapter_panel_id, list);
+    }
+    return map;
+  }, [allChapterDialogues]);
+
+  // Đồng bộ dữ liệu vào local state (lấy tức thì từ in-memory cache)
+  useEffect(() => {
+    if (!selectedPanelId) {
+      setLocalDialogues([]);
+      setIsDirty(false);
+      return;
+    }
+
+    const inMemoryList = dialoguesByPanelId.get(selectedPanelId) || [];
+    const mapped: PanelDialogueItem[] = inMemoryList.map((d) => ({
+      id: d.id,
+      dialogue_order: d.dialogue_order,
+      bbox_x: d.bbox_x,
+      bbox_y: d.bbox_y,
+      bbox_width: d.bbox_width,
+      bbox_height: d.bbox_height,
+      polygon_points: d.polygon_points,
+      kind: d.kind,
+      clean_text: d.clean_text,
+      source_text: d.source_text,
+      ocr_confidence: d.ocr_confidence,
+      ocr_engine: d.ocr_engine,
+    }));
+    setLocalDialogues(mapped);
+    setIsDirty(false);
+    setSelectedDialogueIndex(null);
+  }, [selectedPanelId, dialoguesByPanelId]);
+
+  // Đếm số thoại theo từng panel
+  const dialogueCountByPanel = useMemo(() => {
+    const map = new Map<number, number>();
+    for (const d of allChapterDialogues) {
+      map.set(d.chapter_panel_id, (map.get(d.chapter_panel_id) || 0) + 1);
+    }
+    return map;
+  }, [allChapterDialogues]);
+
+  // Theo dõi tiến độ task Celery qua WebSocket
+  const task = useTaskProgress(
+    activeTaskId,
+    (done) => {
+      const failed: unknown[] = done?.result?.failed_panels ?? [];
+      if (failed.length > 0) {
+        message.warning(
+          `Nhận diện xong, nhưng có ${failed.length} khung lỗi sau 3 lần thử. Bấm "Đọc lại các khung lỗi".`,
+        );
+      } else {
+        message.success("Nhận diện lời thoại & OCR hoàn tất!");
+      }
+      refetchChapterDialogues();
+      refetchPanels();
+      setActiveTaskId(null);
+    },
+    (errorText) => {
+      message.error(`Nhận diện lời thoại thất bại: ${errorText.split("\n")[0]}`);
+      setActiveTaskId(null);
+    },
+  );
+
+  // Khung OCR lỗi (sau 3 lần thử) -> cho đọc lại riêng các khung này
+  const failedPanels = useMemo(() => panels.filter((p) => p.ocr_status === "error"), [panels]);
+
+  const handleRetryFailedPanels = async () => {
+    const ids = failedPanels.map((p) => p.id);
+    const count = ids.reduce((sum, id) => sum + (dialogueCountByPanel.get(id) || 0), 0);
+    const ok = await confirmDialogueLoss(
+      count,
+      `Đọc lại ${ids.length} khung lỗi sẽ ghi đè ${count} câu thoại`,
+      "Các câu thoại hiện có của những khung này sẽ bị thay bằng kết quả OCR mới.",
+    );
+    if (!ok) return;
+    try {
+      const res = await extractMutation.mutateAsync({
+        ocr_engine: ocrEngine,
+        detect_sfx: detectSfx,
+        apply_glossary: applyGlossary,
+        panel_ids: ids,
+      });
+      setActiveTaskId(res.task_id);
+      message.info(`Đang đọc lại ${ids.length} khung lỗi...`);
+    } catch (err) {
+      message.error(`Không thể đọc lại các khung lỗi: ${errorMessage(err)}`);
+    }
+  };
+
+  const handleCancelTask = async () => {
+    if (!activeTaskId) return;
+    try {
+      await chapterApi.cancelTask(activeTaskId);
+      setActiveTaskId(null);
+      message.info("Đã huỷ tác vụ nhận diện lời thoại. Lời thoại hiện có được giữ nguyên.");
+    } catch (err) {
+      message.error(`Không huỷ được tác vụ: ${errorMessage(err)}`);
+    }
+  };
+
+  const handleStartExtraction = async () => {
+    try {
+      const res = await extractMutation.mutateAsync({
+        ocr_engine: ocrEngine,
+        detect_sfx: detectSfx,
+        apply_glossary: applyGlossary,
+      });
+      setIsExtractModalOpen(false);
+      setActiveTaskId(res.task_id);
+      message.info("Đã gửi tác vụ nhận diện lời thoại sang hàng đợi AI...");
+    } catch (err) {
+      message.error(`Lỗi khi kích hoạt nhận diện lời thoại: ${errorMessage(err)}`);
+    }
+  };
+
+  const handleSaveDialogues = async () => {
+    if (!selectedPanelId) return;
+    try {
+      const saved = await updateDialoguesMutation.mutateAsync(localDialogues);
+      message.success("Đã lưu lời thoại cho Panel!");
+      setIsDirty(false);
+      if (saved && Array.isArray(saved)) {
+        setLocalDialogues(
+          saved.map((d) => ({
+            id: d.id,
+            dialogue_order: d.dialogue_order,
+            bbox_x: d.bbox_x,
+            bbox_y: d.bbox_y,
+            bbox_width: d.bbox_width,
+            bbox_height: d.bbox_height,
+            polygon_points: d.polygon_points,
+            kind: d.kind,
+            clean_text: d.clean_text,
+            source_text: d.source_text,
+            ocr_confidence: d.ocr_confidence,
+            ocr_engine: d.ocr_engine,
+          }))
+        );
+      }
+      refetchChapterDialogues();
+    } catch (err) {
+      message.error(`Lỗi khi lưu lời thoại: ${errorMessage(err)}`);
+    }
+  };
+
+  // Thêm một bong bóng mới từ Canvas hoặc nút bấm (hỗ trợ tự động OCR ngay khi vẽ xong)
+  const handleAddBox = async (box: { bbox_x: number; bbox_y: number; bbox_width: number; bbox_height: number }) => {
+    const nextOrder = localDialogues.length + 1;
+    const newItem: PanelDialogueItem = {
+      dialogue_order: nextOrder,
+      bbox_x: box.bbox_x,
+      bbox_y: box.bbox_y,
+      bbox_width: box.bbox_width,
+      bbox_height: box.bbox_height,
+      kind: "speech",
+      clean_text: "",
+      source_text: "",
+      ocr_confidence: 1.0,
+      ocr_engine: "manual",
+    };
+    const newIdx = localDialogues.length;
+    setLocalDialogues([...localDialogues, newItem]);
+    setSelectedDialogueIndex(newIdx);
+    setIsDirty(true);
+
+    // Nếu bật tuỳ chọn "Tự quét khi vẽ", tự động chạy OCR ngay cho vùng vừa vẽ
+    if (autoOcrOnDraw && selectedPanelId) {
+      try {
+        setOcrRunningIndex(newIdx);
+        message.loading({ content: `Đang quét chữ cho bong bóng #${nextOrder}...`, key: "ocr-box" });
+        const res = await ocrBoxMutation.mutateAsync({
+          bbox_x: box.bbox_x,
+          bbox_y: box.bbox_y,
+          bbox_width: box.bbox_width,
+          bbox_height: box.bbox_height,
+          ocr_engine: ocrEngine,
+          apply_glossary: applyGlossary,
+        });
+
+        if (res.text) {
+          setLocalDialogues((prev) => {
+            const copy = [...prev];
+            if (copy[newIdx]) {
+              copy[newIdx] = {
+                ...copy[newIdx],
+                clean_text: res.text,
+                source_text: res.text,
+                ocr_confidence: res.confidence,
+                ocr_engine: res.ocr_engine,
+              };
+            }
+            return copy;
+          });
+          message.success({
+            content: `Đã nhận diện: "${res.text.slice(0, 30)}${res.text.length > 30 ? "..." : ""}"`,
+            key: "ocr-box",
+          });
+        } else {
+          message.info({ content: `Đã vẽ bong bóng #${nextOrder} (không thấy chữ trong vùng này)`, key: "ocr-box" });
+        }
+      } catch {
+        // Bỏ qua nếu có lỗi
+      } finally {
+        setOcrRunningIndex(null);
+      }
+    }
+  };
+
+  // Quét chữ OCR theo vùng bong bóng được chọn
+  const handleRunOcrForBox = async (index: number) => {
+    if (!selectedPanelId || index < 0 || index >= localDialogues.length) return;
+    const item = localDialogues[index];
+    try {
+      setOcrRunningIndex(index);
+      message.loading({ content: `Đang quét OCR chữ cho Bong bóng #${item.dialogue_order}...`, key: "ocr-box" });
+      const res = await ocrBoxMutation.mutateAsync({
+        bbox_x: item.bbox_x,
+        bbox_y: item.bbox_y,
+        bbox_width: item.bbox_width,
+        bbox_height: item.bbox_height,
+        ocr_engine: ocrEngine,
+        apply_glossary: applyGlossary,
+      });
+
+      const updated = [...localDialogues];
+      updated[index] = {
+        ...updated[index],
+        clean_text: res.text || updated[index].clean_text,
+        source_text: res.text || updated[index].source_text,
+        ocr_confidence: res.confidence,
+        ocr_engine: res.ocr_engine,
+      };
+      setLocalDialogues(updated);
+      setIsDirty(true);
+      if (res.text) {
+        message.success({
+          content: `Đã nhận diện chữ: "${res.text.slice(0, 30)}${res.text.length > 30 ? "..." : ""}"`,
+          key: "ocr-box",
+        });
+      } else {
+        message.info({ content: `Không nhận diện được chữ trong vùng bong bóng này`, key: "ocr-box" });
+      }
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : "Không xác định";
+      message.error({ content: `Lỗi khi quét chữ: ${msg}`, key: "ocr-box" });
+    } finally {
+      setOcrRunningIndex(null);
+    }
+  };
+
+  // Thay đổi thuộc tính thoại
+  const handleUpdateDialogueItem = (index: number, patch: Partial<PanelDialogueItem>) => {
+    const updated = [...localDialogues];
+    updated[index] = { ...updated[index], ...patch };
+    setLocalDialogues(updated);
+    setIsDirty(true);
+  };
+
+  // Xóa thoại
+  const handleDeleteDialogueItem = (index: number) => {
+    const filtered = localDialogues.filter((_, i) => i !== index).map((d, i) => ({
+      ...d,
+      dialogue_order: i + 1,
+    }));
+    setLocalDialogues(filtered);
+    setIsDirty(true);
+    setSelectedDialogueIndex(null);
+  };
+
+  // Kéo thả sắp xếp thứ tự lời thoại trong khung tranh
+  const handleDragEndDialogues = (event: DragEndEvent) => {
+    const { active, over } = event;
+    if (!over || active.id === over.id) return;
+
+    const oldIndex = localDialogues.findIndex(
+      (d, idx) => (d.id ? `dlg-${d.id}` : `local-${idx}`) === active.id
+    );
+    const newIndex = localDialogues.findIndex(
+      (d, idx) => (d.id ? `dlg-${d.id}` : `local-${idx}`) === over.id
+    );
+    if (oldIndex === -1 || newIndex === -1) return;
+
+    const reordered = arrayMove(localDialogues, oldIndex, newIndex).map((item, idx) => ({
+      ...item,
+      dialogue_order: idx + 1,
+    }));
+    setLocalDialogues(reordered);
+    setIsDirty(true);
+    if (selectedDialogueIndex === oldIndex) {
+      setSelectedDialogueIndex(newIndex);
+    }
+  };
+
+  // Nút bấm di chuyển lời thoại Lên / Xuống
+  const handleMoveDialogue = (fromIdx: number, toIdx: number) => {
+    if (toIdx < 0 || toIdx >= localDialogues.length) return;
+    const reordered = arrayMove(localDialogues, fromIdx, toIdx).map((item, idx) => ({
+      ...item,
+      dialogue_order: idx + 1,
+    }));
+    setLocalDialogues(reordered);
+    setIsDirty(true);
+    if (selectedDialogueIndex === fromIdx) {
+      setSelectedDialogueIndex(toIdx);
+    }
+  };
+
+  const activePanel = useMemo(
+    () => panels.find((p) => p.id === selectedPanelId),
+    [panels, selectedPanelId]
+  );
+
+  const activePage = useMemo(() => {
+    if (!activePanel) return null;
+    return pageMap.get(activePanel.chapter_page_id) || null;
+  }, [activePanel, pageMap]);
+
+  const isExtracting =
+    extractMutation.isPending ||
+    Boolean(activeTaskId && task && task.status !== "error" && task.status !== "completed");
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+      {/* 1. Header Toolbar */}
+      <Card
+        bordered
+        style={{
+          background: "var(--crt-surface)",
+          borderColor: "var(--crt-border)",
+          borderRadius: 12,
+        }}
+        bodyStyle={{ padding: "12px 20px" }}
+      >
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 12 }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+            <span style={{ fontSize: 16, fontWeight: 700, color: "var(--crt-text)" }}>
+              Biên tập Lời thoại & OCR (Dialogue Studio)
+            </span>
+            <Tag color="blue">{allChapterDialogues.length} câu thoại</Tag>
+          </div>
+
+          <Space size="middle">
+            <Button
+              icon={<BookOutlined />}
+              onClick={() => setIsGlossaryModalOpen(true)}
+            >
+              Từ điển Thuật ngữ (Glossary)
+            </Button>
+
+            {canEdit && failedPanels.length > 0 && (
+              <Button danger disabled={isExtracting} onClick={handleRetryFailedPanels}>
+                Đọc lại {failedPanels.length} khung lỗi
+              </Button>
+            )}
+
+            {canEdit && (
+              <Button
+                type="primary"
+                icon={<RobotOutlined />}
+                loading={isExtracting}
+                onClick={() => {
+                  if (task?.status === "error") {
+                    setActiveTaskId(null);
+                  }
+                  setIsExtractModalOpen(true);
+                }}
+                style={{ background: "linear-gradient(135deg, #1890ff 0%, #52c41a 100%)", border: "none" }}
+              >
+                {task?.status === "error" ? "Thử lại Nhận diện (OCR)" : "Nhận diện Lời thoại (OCR)"}
+              </Button>
+            )}
+          </Space>
+        </div>
+
+        {/* Thanh tiến độ WebSocket thời gian thực */}
+        {task && activeTaskId && (
+          <div
+            style={{
+              marginTop: 12,
+              padding: "10px 14px",
+              background: task.status === "error" ? "rgba(255, 77, 79, 0.15)" : "rgba(0,0,0,0.3)",
+              border: task.status === "error" ? "1px solid rgba(255, 77, 79, 0.4)" : "none",
+              borderRadius: 8,
+            }}
+          >
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6, fontSize: 13 }}>
+              <span style={{ fontWeight: 600, color: task.status === "error" ? "#ff4d4f" : "#1890ff" }}>
+                {task.stage_message || (task.status === "error" ? "Tác vụ gặp lỗi" : "Đang xử lý nhận diện lời thoại...")}
+              </span>
+              <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                <span style={{ fontWeight: 700, color: task.status === "error" ? "#ff4d4f" : "inherit" }}>
+                  {task.progress}%
+                </span>
+                {canEdit && (task.status === "pending" || task.status === "processing") && (
+                  <Popconfirm
+                    title="Huỷ tác vụ nhận diện lời thoại?"
+                    description="Lời thoại hiện có được giữ nguyên, kết quả đang quét dở sẽ bị bỏ."
+                    okText="Huỷ tác vụ"
+                    okButtonProps={{ danger: true }}
+                    cancelText="Không"
+                    onConfirm={handleCancelTask}
+                  >
+                    <Button size="small" danger>
+                      Huỷ tác vụ
+                    </Button>
+                  </Popconfirm>
+                )}
+                {(task.status === "completed" || task.status === "error") && (
+                  <Button
+                    size="small"
+                    type="text"
+                    onClick={() => setActiveTaskId(null)}
+                    style={{ color: "var(--crt-text-secondary)", fontSize: 12 }}
+                  >
+                    Đóng
+                  </Button>
+                )}
+              </div>
+            </div>
+            <Progress
+              percent={task.progress}
+              status={task.status === "error" ? "exception" : "active"}
+              strokeColor={task.status === "error" ? "#ff4d4f" : { "0%": "#108ee9", "100%": "#87d068" }}
+              showInfo={false}
+            />
+            {task.status === "error" && task.error_message && (
+              <div style={{ marginTop: 6, fontSize: 12, color: "#ff7875", wordBreak: "break-all" }}>
+                {task.error_message}
+              </div>
+            )}
+          </div>
+        )}
+      </Card>
+
+      {/* 2. Bố cục 3 Cột: Phân cấp Cha-Con | Canvas Viewer | Dialogue Editor */}
+      <div
+        style={{
+          display: "grid",
+          gridTemplateColumns: "270px 1fr 360px",
+          gap: 16,
+          height: "calc(100vh - 240px)",
+          minHeight: 620,
+        }}
+      >
+        {/* CỘT 1: Phân cấp Cha (Trang) -> Con (Khung tranh) có Kéo thả & Lưu */}
+        <div
+          style={{
+            background: "var(--crt-surface)",
+            borderRadius: 12,
+            border: "1px solid var(--crt-border)",
+            display: "flex",
+            flexDirection: "column",
+            overflow: "hidden",
+          }}
+        >
+          {/* Header Cột 1 */}
+          <div
+            style={{
+              padding: "10px 14px",
+              minHeight: 48,
+              boxSizing: "border-box",
+              borderBottom: "1px solid var(--crt-border)",
+              display: "flex",
+              justifyContent: "space-between",
+              alignItems: "center",
+            }}
+          >
+            <span style={{ fontWeight: 700, fontSize: 13, color: "var(--crt-text)" }}>
+              Khung tranh ({panels.length})
+            </span>
+
+            {canEdit && hasPanelOrderChanged ? (
+              <Space size={4}>
+                <Button size="small" onClick={handleResetPanelOrder}>
+                  Huỷ
+                </Button>
+                <Button
+                  size="small"
+                  type="primary"
+                  loading={reorderPanelsMutation.isPending}
+                  onClick={handleSavePanelOrder}
+                  style={{ background: "#52c41a", borderColor: "#52c41a", fontWeight: 600 }}
+                >
+                  Lưu thứ tự
+                </Button>
+              </Space>
+            ) : (
+              <ReloadOutlined
+                style={{ cursor: "pointer", opacity: 0.7 }}
+                onClick={() => refetchPanels()}
+                title="Làm mới danh sách"
+              />
+            )}
+          </div>
+
+          {/* Body Cột 1: Danh sách nhóm Cha (Trang) -> Con (Khung tranh) */}
+          <div style={{ flex: 1, overflowY: "auto", padding: "10px 8px" }}>
+            {localGroups.length === 0 ? (
+              <div style={{ textAlign: "center", padding: "40px 10px", color: "var(--crt-muted)" }}>
+                Chưa có khung tranh nào
+              </div>
+            ) : (
+              localGroups.map(({ page, panels: pagePanels }) => (
+                <div key={page.id} style={{ marginBottom: 14 }}>
+                  {/* CẤP CHA: Trang */}
+                  <div
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "space-between",
+                      padding: "6px 10px",
+                      background: "rgba(255, 255, 255, 0.05)",
+                      borderRadius: 6,
+                      marginBottom: 8,
+                      borderLeft: "3px solid #1890ff",
+                    }}
+                  >
+                    <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                      <FileImageOutlined style={{ color: "#1890ff", fontSize: 13 }} />
+                      <span style={{ fontWeight: 700, fontSize: 12, color: "var(--crt-text)" }}>
+                        Trang {page.page_number}
+                      </span>
+                    </div>
+                    <Space size={6}>
+                      <Tag color="blue" style={{ margin: 0, fontSize: 10, padding: "0 6px" }}>
+                        {pagePanels.length} khung
+                      </Tag>
+                      {canEdit && (
+                        <Tooltip title={`Quét lại nhận diện OCR cho toàn bộ Trang ${page.page_number}`}>
+                          <Button
+                            size="small"
+                            type="text"
+                            icon={<ReloadOutlined spin={rescanningPageId === page.id} />}
+                            loading={rescanningPageId === page.id}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleRescanPage(page.id, page.page_number);
+                            }}
+                            style={{
+                              padding: "0 4px",
+                              height: 22,
+                              fontSize: 11,
+                              color: "#1890ff",
+                              display: "inline-flex",
+                              alignItems: "center",
+                              gap: 2,
+                            }}
+                          >
+                            Quét lại
+                          </Button>
+                        </Tooltip>
+                      )}
+                    </Space>
+                  </div>
+
+                  {/* CẤP CON: Các khung tranh trong trang (Có kéo thả & nút Lên/Xuống) */}
+                  <div style={{ paddingLeft: 8 }}>
+                    <DndContext
+                      id={`dnd-page-${page.id}`}
+                      sensors={sensors}
+                      collisionDetection={closestCenter}
+                      onDragEnd={(e) => handleDragEndPanels(e, page.id)}
+                    >
+                      <SortableContext
+                        items={pagePanels.map((p) => p.id)}
+                        strategy={verticalListSortingStrategy}
+                      >
+                        {pagePanels.map((panel, idx) => (
+                          <SortableDialoguePanelItem
+                            key={panel.id}
+                            panel={panel}
+                            pageNumber={page.page_number}
+                            isSelected={panel.id === selectedPanelId}
+                            dialogueCount={dialogueCountByPanel.get(panel.id) || 0}
+                            chapterId={chapter.id}
+                            canEdit={canEdit}
+                            index={idx}
+                            totalInPage={pagePanels.length}
+                            onSelect={() => setSelectedPanelId(panel.id)}
+                            onMoveUp={() => handleMovePanel(page.id, idx, idx - 1)}
+                            onMoveDown={() => handleMovePanel(page.id, idx, idx + 1)}
+                            onRescanPanel={() => handleRescanPanel(panel.id, panel.panel_index_in_page)}
+                            isRescanning={rescanningPanelId === panel.id}
+                            onDeletePanel={() => handleDeletePanel(panel.id, panel.panel_index_in_page)}
+                          />
+                        ))}
+                      </SortableContext>
+                    </DndContext>
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+        </div>
+
+        {/* CỘT 2: Panel Viewer Canvas */}
+        <div style={{ height: "100%", overflow: "hidden" }}>
+          {activePanel ? (
+            <DialogueCanvasViewer
+              imageUrl={activePanel.image_url ?? ""}
+              dialogues={localDialogues}
+              selectedIndex={selectedDialogueIndex}
+              onSelectIndex={setSelectedDialogueIndex}
+              onAddDialogue={handleAddBox}
+              onUpdateDialogue={handleUpdateDialogueItem}
+              onDeleteDialogue={handleDeleteDialogueItem}
+              canEdit={canEdit}
+              onRescanPanel={() => handleRescanPanel(activePanel.id, activePanel.panel_index_in_page)}
+              isRescanningPanel={activePanel ? rescanningPanelId === activePanel.id : false}
+              onRescanPage={activePage ? () => handleRescanPage(activePage.id, activePage.page_number) : undefined}
+              isRescanningPage={activePage ? rescanningPageId === activePage.id : false}
+              pageNumber={activePage?.page_number}
+              onOcrSelectedBox={handleRunOcrForBox}
+              isOcrRunning={ocrRunningIndex !== null}
+              autoOcrOnDraw={autoOcrOnDraw}
+              onToggleAutoOcr={setAutoOcrOnDraw}
+            />
+          ) : (
+            <div
+              style={{
+                height: "100%",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                background: "var(--crt-surface)",
+                borderRadius: 12,
+                border: "1px solid var(--crt-border)",
+              }}
+            >
+              <Empty description="Chọn một khung tranh bên trái để xem" />
+            </div>
+          )}
+        </div>
+
+        {/* CỘT 3: Danh sách Lời thoại (Dialogue Editor) */}
+        <div
+          style={{
+            background: "var(--crt-surface)",
+            borderRadius: 12,
+            border: "1px solid var(--crt-border)",
+            display: "flex",
+            flexDirection: "column",
+            overflow: "hidden",
+          }}
+        >
+          {/* Header Cột 3 */}
+          <div
+            style={{
+              padding: "10px 14px",
+              boxSizing: "border-box",
+              borderBottom: "1px solid var(--crt-border)",
+              display: "flex",
+              flexDirection: "column",
+              gap: 8,
+            }}
+          >
+            {/* Dòng 1: Tiêu đề Trang · Khung & Huy hiệu Số câu */}
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+              <span
+                style={{
+                  fontWeight: 700,
+                  fontSize: 13,
+                  color: "var(--crt-text)",
+                  whiteSpace: "nowrap",
+                  overflow: "hidden",
+                  textOverflow: "ellipsis",
+                }}
+                title={
+                  activePage
+                    ? `Trang ${activePage.page_number} · Khung #${activePanel?.panel_index_in_page}`
+                    : "Chưa chọn khung"
+                }
+              >
+                {activePage
+                  ? `Trang ${activePage.page_number} · Khung #${activePanel?.panel_index_in_page}`
+                  : "Chưa chọn khung"}
+              </span>
+              <Tag
+                color={localDialogues.length > 0 ? "blue" : "default"}
+                style={{ margin: 0, fontSize: 11, padding: "0 6px", flexShrink: 0 }}
+              >
+                {localDialogues.length} câu
+              </Tag>
+            </div>
+
+            {/* Dòng 2: Các nút thao tác Quét lại chữ & Lưu vị trí & thoại */}
+            {canEdit && (
+              <div style={{ display: "flex", justifyContent: "flex-end", alignItems: "center", gap: 6 }}>
+                {activePanel && (
+                  <Tooltip title={`Chỉ quét lại bong bóng thoại & nhận diện chữ trong Khung #${activePanel.panel_index_in_page}`}>
+                    <Button
+                      size="small"
+                      icon={<ReloadOutlined spin={activePanel ? rescanningPanelId === activePanel.id : false} />}
+                      loading={activePanel ? rescanningPanelId === activePanel.id : false}
+                      onClick={() => handleRescanPanel(activePanel.id, activePanel.panel_index_in_page)}
+                    >
+                      Quét lại chữ
+                    </Button>
+                  </Tooltip>
+                )}
+                <Tooltip title={isDirty ? "Bấm để lưu vị trí bong bóng và nội dung lời thoại" : "Chưa có thay đổi nào cần lưu"}>
+                  <Button
+                    type="primary"
+                    size="small"
+                    icon={<SaveOutlined />}
+                    loading={updateDialoguesMutation.isPending}
+                    disabled={!isDirty}
+                    onClick={handleSaveDialogues}
+                    style={
+                      isDirty
+                        ? { background: "#52c41a", borderColor: "#52c41a", fontWeight: 600 }
+                        : undefined
+                    }
+                  >
+                    Lưu vị trí & thoại
+                  </Button>
+                </Tooltip>
+              </div>
+            )}
+          </div>
+
+          {/* Body Cột 3: Danh sách các câu thoại */}
+          <div style={{ flex: 1, overflowY: "auto", padding: 12, display: "flex", flexDirection: "column", gap: 12 }}>
+            {localDialogues.length === 0 ? (
+              <div style={{ padding: "40px 0", textAlign: "center" }}>
+                <Empty
+                  description={
+                    <span>
+                      Chưa có lời thoại nào.
+                      <br />
+                      Bấm nút <b>"Vẽ thêm bong bóng"</b> hoặc chạy <b>"Nhận diện Lời thoại (OCR)"</b>.
+                    </span>
+                  }
+                />
+              </div>
+            ) : (
+              <DndContext
+                id="dnd-dialogues"
+                sensors={sensors}
+                collisionDetection={closestCenter}
+                onDragEnd={handleDragEndDialogues}
+              >
+                <SortableContext
+                  items={localDialogues.map((d, idx) => (d.id ? `dlg-${d.id}` : `local-${idx}`))}
+                  strategy={verticalListSortingStrategy}
+                >
+                  {localDialogues.map((dlg, index) => (
+                    <SortableDialogueCard
+                      key={dlg.id ? `dlg-${dlg.id}` : `local-${index}`}
+                      dialogue={dlg}
+                      index={index}
+                      total={localDialogues.length}
+                      isSelected={selectedDialogueIndex === index}
+                      canEdit={canEdit}
+                      kindOptions={KIND_OPTIONS}
+                      onSelect={() => setSelectedDialogueIndex(index)}
+                      onUpdate={(patch) => handleUpdateDialogueItem(index, patch)}
+                      onDelete={() => handleDeleteDialogueItem(index)}
+                      onMoveUp={() => handleMoveDialogue(index, index - 1)}
+                      onMoveDown={() => handleMoveDialogue(index, index + 1)}
+                      onRunOcr={() => handleRunOcrForBox(index)}
+                      isOcrRunning={ocrRunningIndex === index}
+                    />
+                  ))}
+                </SortableContext>
+              </DndContext>
+            )}
+
+            {canEdit && (
+              <Button
+                type="dashed"
+                icon={<PlusOutlined />}
+                onClick={() =>
+                  handleAddBox({
+                    bbox_x: 20,
+                    bbox_y: 20,
+                    bbox_width: 80,
+                    bbox_height: 50,
+                  })
+                }
+                style={{ marginTop: 4 }}
+              >
+                Thêm câu thoại thủ công
+              </Button>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* 3. Modal cấu hình nhận diện OCR */}
+      <Modal
+        open={isExtractModalOpen}
+        onCancel={() => setIsExtractModalOpen(false)}
+        onOk={handleStartExtraction}
+        okText="Bắt đầu nhận diện"
+        cancelText="Hủy"
+        title={
+          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+            <RobotOutlined style={{ color: "#1890ff" }} />
+            <span>Cấu hình Nhận diện Lời thoại & OCR</span>
+          </div>
+        }
+      >
+        <div style={{ display: "flex", flexDirection: "column", gap: 16, padding: "12px 0" }}>
+          {allChapterDialogues.length > 0 && (
+            <Alert
+              type="warning"
+              showIcon
+              message={`Chapter đã có ${allChapterDialogues.length} câu thoại`}
+              description="Nhận diện lại toàn chapter sẽ ghi đè toàn bộ câu thoại hiện có, kể cả phần đã sửa tay. Muốn làm lại một phần, hãy dùng nút quét lại từng trang / từng khung."
+            />
+          )}
+          <div>
+            <label style={{ display: "block", fontWeight: 600, marginBottom: 6 }}>
+              Bộ máy OCR (OCR Engine):
+            </label>
+            <Radio.Group
+              value={ocrEngine}
+              onChange={(e) => setOcrEngine(e.target.value)}
+              style={{ display: "flex", flexDirection: "column", gap: 8 }}
+            >
+              <Radio value="auto">
+                <b>Tự động (Khuyên dùng):</b> VietOCR cho tiếng Việt/Anh, Tesseract cho ngôn ngữ khác
+              </Radio>
+              <Radio value="vietocr">
+                <b>VietOCR:</b> Chuyên tiếng Việt có dấu, chạy GPU
+              </Radio>
+              <Radio value="tesseract">
+                <b>Tesseract:</b> Dự phòng, độ chính xác thấp với chữ truyện tranh
+              </Radio>
+            </Radio.Group>
+          </div>
+
+          <div>
+            <label style={{ display: "block", fontWeight: 600, marginBottom: 6 }}>
+              Tùy chọn nâng cao:
+            </label>
+            <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+              <Checkbox
+                checked={applyGlossary}
+                onChange={(e) => setApplyGlossary(e.target.checked)}
+              >
+                Áp dụng <b>Từ điển Thuật ngữ (Glossary)</b> để tự sửa tên riêng/chiêu thức
+              </Checkbox>
+              <Checkbox
+                checked={detectSfx}
+                onChange={(e) => setDetectSfx(e.target.checked)}
+              >
+                Nhận diện cả <b>Chữ hiệu ứng âm thanh (SFX)</b> vẽ tay
+              </Checkbox>
+            </div>
+          </div>
+        </div>
+      </Modal>
+
+      {/* 4. Modal Quản lý từ điển Glossary */}
+      <DialogueGlossaryModal
+        open={isGlossaryModalOpen}
+        onClose={() => setIsGlossaryModalOpen(false)}
+        projectId={chapter.project_id}
+        canEdit={canEdit}
+      />
+    </div>
+  );
+};

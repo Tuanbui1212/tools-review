@@ -28,11 +28,18 @@ export function useChapter(chapterId: number) {
   });
 }
 
+/**
+ * Link ảnh có chữ ký sống 6–12 giờ (D063). Trang mở lâu thì tự xin link mới mỗi giờ; trong cùng
+ * khung 6 giờ link giữ nguyên nên trình duyệt không tải lại ảnh.
+ */
+export const MEDIA_URL_REFRESH_MS = 60 * 60 * 1000;
+
 export function useChapterPages(chapterId: number) {
   return useQuery({
     queryKey: CHAPTER_QUERY_KEYS.pages(chapterId),
     queryFn: () => chapterApi.listPages(chapterId),
     enabled: Boolean(chapterId),
+    refetchInterval: MEDIA_URL_REFRESH_MS,
   });
 }
 

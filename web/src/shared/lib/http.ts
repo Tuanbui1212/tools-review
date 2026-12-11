@@ -10,9 +10,36 @@ export class ApiError extends Error {
   }
 }
 
+/**
+ * Không nhận được phản hồi từ Main: mất mạng, Main tắt, hoặc chờ quá lâu.
+ * Khác ApiError (Main đã trả lỗi): không có nghĩa là hết phiên hay mất quyền.
+ */
+export class NetworkError extends Error {
+  constructor(
+    public readonly code: "network_error" | "timeout",
+    message: string,
+  ) {
+    super(message);
+    this.name = "NetworkError";
+  }
+}
+
+export const NETWORK_ERROR_MESSAGE = "Không kết nối được tới máy chủ. Kiểm tra mạng rồi thử lại.";
+export const TIMEOUT_MESSAGE = "Máy chủ phản hồi quá lâu, vui lòng thử lại.";
+
+/** Thời gian chờ tối đa 1 request: API thường 30 giây, upload file 10 phút. */
+export const REQUEST_TIMEOUT_MS = 30_000;
+export const UPLOAD_TIMEOUT_MS = 10 * 60_000;
+
+/** Lỗi 4xx từ Main (sai quyền, không tìm thấy, xung đột...): thử lại cũng vô ích. */
+export function isClientError(error: unknown): error is ApiError {
+  return error instanceof ApiError && error.status >= 400 && error.status < 500;
+}
+
 export interface AuthHandler {
   getAccessToken(): string | null;
-  /** Lấy access token mới. Trả false nếu không làm mới được (phiên đã kết thúc). */
+  /** Lấy access token mới. Trả false nếu phiên đã kết thúc; mất mạng thì ném NetworkError
+   * (giữ phiên, không đăng xuất). */
   refresh(): Promise<boolean>;
   /** Phiên không còn dùng được: bị đá, bị khoá, hết hạn. */
   onSessionEnded(code: string): void;
@@ -24,6 +51,19 @@ export function setAuthHandler(handler: AuthHandler | null): void {
   authHandler = handler;
 }
 
+/**
+ * Gọi khi 1 thao tác ghi bị 403 / 404 / 409: quyền hoặc dữ liệu đã đổi ở nơi khác
+ * (bị xoá khỏi dự án, chapter bị xoá, đang có task chạy...). App tải lại dữ liệu + quyền.
+ */
+type StaleStateListener = (error: ApiError) => void;
+let staleStateListener: StaleStateListener | null = null;
+
+export function setStaleStateListener(listener: StaleStateListener | null): void {
+  staleStateListener = listener;
+}
+
+const STALE_STATE_STATUSES = new Set([403, 404, 409]);
+
 // Phiên đã bị kết thúc hẳn thì không thử làm mới, vì refresh cũng sẽ thất bại.
 const SESSION_ENDED_CODES = new Set(["session_replaced", "user_locked"]);
 
@@ -34,6 +74,10 @@ export interface RequestOptions {
   query?: Record<string, QueryValue>;
   /** false: không gắn token, không tự làm mới (login, refresh, health). */
   auth?: boolean;
+  /** Huỷ request từ bên ngoài (người dùng bấm huỷ). */
+  signal?: AbortSignal;
+  /** Thời gian chờ tối đa (ms). Mặc định 30 giây, gửi file 10 phút. */
+  timeoutMs?: number;
 }
 
 function buildUrl(path: string, query?: Record<string, QueryValue>): string {
@@ -61,17 +105,45 @@ async function toApiError(response: Response): Promise<ApiError> {
   );
 }
 
-function send(method: string, path: string, options: RequestOptions): Promise<Response> {
+async function send(method: string, path: string, options: RequestOptions): Promise<Response> {
   const headers: Record<string, string> = { Accept: "application/json" };
   const isFormData = typeof FormData !== "undefined" && options.body instanceof FormData;
   if (options.body !== undefined && !isFormData) headers["Content-Type"] = "application/json";
   const token = options.auth === false ? null : authHandler?.getAccessToken();
   if (token) headers.Authorization = `Bearer ${token}`;
-  return fetch(buildUrl(path, options.query), {
-    method,
-    headers,
-    body: options.body === undefined ? undefined : (isFormData ? (options.body as BodyInit) : JSON.stringify(options.body)),
-  });
+
+  // Mạng chập chờn có thể làm request treo mãi: tự huỷ sau thời gian chờ tối đa.
+  const controller = new AbortController();
+  let timedOut = false;
+  const timer = setTimeout(
+    () => {
+      timedOut = true;
+      controller.abort();
+    },
+    options.timeoutMs ?? (isFormData ? UPLOAD_TIMEOUT_MS : REQUEST_TIMEOUT_MS),
+  );
+  const onOuterAbort = () => controller.abort();
+  options.signal?.addEventListener("abort", onOuterAbort);
+  try {
+    return await fetch(buildUrl(path, options.query), {
+      method,
+      headers,
+      signal: controller.signal,
+      body:
+        options.body === undefined
+          ? undefined
+          : isFormData
+            ? (options.body as BodyInit)
+            : JSON.stringify(options.body),
+    });
+  } catch (error) {
+    if (timedOut) throw new NetworkError("timeout", TIMEOUT_MESSAGE);
+    if (options.signal?.aborted) throw error; // người dùng tự huỷ: giữ AbortError
+    throw new NetworkError("network_error", NETWORK_ERROR_MESSAGE);
+  } finally {
+    clearTimeout(timer);
+    options.signal?.removeEventListener("abort", onOuterAbort);
+  }
 }
 
 let refreshPromise: Promise<boolean> | null = null;
@@ -100,7 +172,11 @@ export async function apiRequest<T>(
     response = await send(method, path, options);
   }
 
-  if (!response.ok) throw await toApiError(response);
+  if (!response.ok) {
+    const error = await toApiError(response);
+    if (method !== "GET" && STALE_STATE_STATUSES.has(error.status)) staleStateListener?.(error);
+    throw error;
+  }
   if (response.status === 204) return undefined as T;
   return (await response.json()) as T;
 }
@@ -120,5 +196,6 @@ export const http = {
 
 /** Thông báo lỗi để hiện cho người dùng. */
 export function errorMessage(error: unknown): string {
-  return error instanceof ApiError ? error.message : "Không kết nối được tới Main";
+  if (error instanceof ApiError || error instanceof NetworkError) return error.message;
+  return NETWORK_ERROR_MESSAGE;
 }

@@ -1,7 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { createContext, useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 
-import { ApiError, setAuthHandler } from "../../../lib/http";
+import { isClientError, NETWORK_ERROR_MESSAGE, setAuthHandler } from "../../../lib/http";
 import { authApi } from "../api/authApi";
 import { sessionEndedMessage } from "../lib/messages";
 import { refreshSession } from "../lib/refreshSession";
@@ -49,8 +49,13 @@ export function AuthProvider({ client, children }: { client: Client; children: R
           await refreshSession(client);
           return true;
         } catch (error) {
-          endSession(error instanceof ApiError ? error.code : "refresh_failed");
-          return false;
+          // Chỉ đăng xuất khi Main TỪ CHỐI refresh token (4xx). Mất mạng / Main lỗi 5xx:
+          // giữ phiên, báo lỗi cho request đang chạy; mạng có lại thì dùng tiếp bình thường.
+          if (isClientError(error)) {
+            endSession(error.code);
+            return false;
+          }
+          throw error;
         }
       },
       onSessionEnded: endSession,
@@ -77,12 +82,12 @@ export function AuthProvider({ client, children }: { client: Client; children: R
         }
       } catch (error) {
         if (cancelled) return;
-        if (error instanceof ApiError) {
+        if (isClientError(error)) {
           endSession(error.code);
         } else {
-          // Main đang tắt: giữ token để lần sau vào lại được.
+          // Mất mạng / Main tắt / Main lỗi 5xx: giữ token để lần sau vào lại được.
           setStatus("anonymous");
-          setNotice("Không kết nối được tới Main");
+          setNotice(NETWORK_ERROR_MESSAGE);
         }
       }
     })();
