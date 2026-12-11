@@ -4,6 +4,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
 from app.core.errors import BadRequestError, UnauthorizedError
+from app.core.logging_setup import audit
 from app.core.security import (
     create_access_token,
     hash_password,
@@ -36,10 +37,12 @@ class AuthService:
         user = self.users.get_by_login(identifier)
         if user is None:
             verify_dummy_password(password)
+            audit(None, "login_failed", login=identifier, client=client, reason="unknown_user")
             raise UnauthorizedError(*_INVALID_CREDENTIALS)
 
         if user.login_locked_until and user.login_locked_until > now:
             retry_after = int((user.login_locked_until - now).total_seconds()) + 1
+            audit(user, "login_failed", client=client, reason="temporarily_locked")
             raise UnauthorizedError(
                 "login_temporarily_locked",
                 "Đăng nhập sai quá nhiều lần, vui lòng thử lại sau",
@@ -51,10 +54,13 @@ class AuthService:
             if user.failed_login_count >= settings.login_max_failed:
                 user.login_locked_until = now + timedelta(minutes=settings.login_lock_minutes)
                 user.failed_login_count = 0
+                audit(user, "login_locked", client=client, minutes=settings.login_lock_minutes)
             self.db.commit()
+            audit(user, "login_failed", client=client, reason="wrong_password")
             raise UnauthorizedError(*_INVALID_CREDENTIALS)
 
         if user.status != "active":
+            audit(user, "login_failed", client=client, reason="user_locked")
             raise UnauthorizedError("user_locked", "Tài khoản đã bị khoá")
 
         user.failed_login_count = 0
@@ -64,6 +70,7 @@ class AuthService:
         end_client_session(user, self.tokens, client, now, "new_login")
         pair, _ = self._issue_tokens(user, client, device_name, now)
         self.db.commit()
+        audit(user, "login", client=client, device=device_name)
         return pair
 
     def refresh(self, raw_token: str) -> TokenPair:
@@ -80,6 +87,7 @@ class AuthService:
                 if user is not None:
                     end_all_sessions(user, self.tokens, now, "reuse_detected")
                     self.db.commit()
+                    audit(user, "refresh_token_reuse_detected", action_taken="end_all_sessions")
                 raise UnauthorizedError(*REVOKED_ERRORS["reuse_detected"])
             raise UnauthorizedError(
                 *REVOKED_ERRORS.get(current.revoked_reason or "logout", REVOKED_ERRORS["logout"])
@@ -103,6 +111,7 @@ class AuthService:
         if token is not None and token.user_id == user.id and token.revoked_at is None:
             end_client_session(user, self.tokens, token.client, datetime.now(UTC), "logout")
             self.db.commit()
+            audit(user, "logout", client=token.client)
 
     def change_password(
         self,
@@ -113,12 +122,14 @@ class AuthService:
         device_name: str | None,
     ) -> TokenPair:
         if not verify_password(current_password, user.password_hash):
+            audit(user, "change_password_failed", reason="wrong_current_password")
             raise BadRequestError("invalid_current_password", "Mật khẩu hiện tại không đúng")
         now = datetime.now(UTC)
         user.password_hash = hash_password(new_password)
         end_all_sessions(user, self.tokens, now, "password_changed")
         pair, _ = self._issue_tokens(user, client, device_name, now)
         self.db.commit()
+        audit(user, "change_password", client=client)
         return pair
 
     def _issue_tokens(

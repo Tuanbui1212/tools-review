@@ -79,6 +79,13 @@ def delete_project(
     service.delete_project(actor, project_id)
 
 
+@router.post("/{project_id}/restore", response_model=ProjectRead)
+def restore_project(project_id: int, actor: CurrentUser, service: ProjectServiceDep) -> ProjectRead:
+    """Khôi phục dự án đã lưu trữ (xoá mềm)."""
+    service.restore_project(actor, project_id)
+    return service.get_project(actor, project_id)
+
+
 @router.get("/{project_id}/members", response_model=list[ProjectMemberRead])
 def list_members(
     project_id: int,

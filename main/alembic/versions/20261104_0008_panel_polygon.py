@@ -8,8 +8,8 @@ Create Date: 2026-11-04
 from collections.abc import Sequence
 
 import sqlalchemy as sa
+
 from alembic import op
-from sqlalchemy.dialects import postgresql
 
 revision: str = "0008_panel_polygon"
 down_revision: str | None = "0007_panel_source"

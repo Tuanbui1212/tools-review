@@ -19,7 +19,9 @@ class _FakeSystemRepository:
 def client(monkeypatch: pytest.MonkeyPatch):
     # Giả lập kết nối để test không phải chờ timeout khi không có dịch vụ nào chạy.
     monkeypatch.setattr(health_service, "ping_redis", lambda: True)
-    monkeypatch.setattr(health_service.storage, "bucket_exists", lambda: True)
+    monkeypatch.setattr(
+        health_service, "get_file_storage", lambda: type("S", (), {"available": True})()
+    )
     monkeypatch.setattr(health_service.task_queue, "count_online_workers", lambda: 1)
     app.dependency_overrides[get_health_service] = lambda: HealthService(
         _FakeSystemRepository(True)

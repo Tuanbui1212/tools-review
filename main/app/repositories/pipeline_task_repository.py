@@ -1,10 +1,16 @@
 from collections.abc import Sequence
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from sqlalchemy import desc, select
 
-from app.models.pipeline_task import PipelineTask
+from app.models.pipeline_task import PipelineTask, PipelineTaskEvent
 from app.repositories.base import BaseRepository
+
+ACTIVE_STATUSES = ("pending", "processing")
+TERMINAL_STATUSES = ("completed", "error", "failed", "cancelled")
+# Task chạy nền ghi đè panel / lời thoại của cả chapter: mỗi chapter chỉ chạy 1 task loại này
+CHAPTER_LOCK_TASK_TYPES = ("ai.extract_panels", "ai.extract_dialogues")
+# Khoá dọn task kẹt: crt_shared.task_sweeper.SWEEP_ADVISORY_LOCK_KEY (dùng chung Main + batch)
 
 
 class PipelineTaskRepository(BaseRepository[PipelineTask]):
@@ -12,6 +18,35 @@ class PipelineTaskRepository(BaseRepository[PipelineTask]):
 
     def get_by_task_id(self, task_id: str) -> PipelineTask | None:
         stmt = select(PipelineTask).where(PipelineTask.task_id == task_id)
+        return self.db.scalar(stmt)
+
+    def get_active_for_chapter(
+        self, chapter_id: int, task_types: tuple[str, ...] = CHAPTER_LOCK_TASK_TYPES
+    ) -> PipelineTask | None:
+        """Task cắt khung / OCR đang chờ hoặc đang chạy trên chapter (nếu có)."""
+        stmt = (
+            select(PipelineTask)
+            .where(
+                PipelineTask.chapter_id == chapter_id,
+                PipelineTask.status.in_(ACTIVE_STATUSES),
+                PipelineTask.task_type.in_(task_types),
+            )
+            .order_by(desc(PipelineTask.created_at))
+            .limit(1)
+        )
+        return self.db.scalar(stmt)
+
+    def get_active_for_project(self, project_id: int) -> PipelineTask | None:
+        """Bất kỳ task nào đang chờ / đang chạy trong dự án (nếu có)."""
+        stmt = (
+            select(PipelineTask)
+            .where(
+                PipelineTask.project_id == project_id,
+                PipelineTask.status.in_(ACTIVE_STATUSES),
+            )
+            .order_by(desc(PipelineTask.created_at))
+            .limit(1)
+        )
         return self.db.scalar(stmt)
 
     def list_by_chapter(
@@ -48,6 +83,18 @@ class PipelineTaskRepository(BaseRepository[PipelineTask]):
             stmt = stmt.where(PipelineTask.status == status)
         return self.db.scalars(stmt).all()
 
+    def add_event(self, event: PipelineTaskEvent) -> PipelineTaskEvent:
+        self.db.add(event)
+        return event
+
+    def list_events(self, task_pk: int) -> Sequence[PipelineTaskEvent]:
+        stmt = (
+            select(PipelineTaskEvent)
+            .where(PipelineTaskEvent.task_pk == task_pk)
+            .order_by(PipelineTaskEvent.created_at, PipelineTaskEvent.id)
+        )
+        return self.db.scalars(stmt).all()
+
     def update_progress(
         self,
         task: PipelineTask,
@@ -57,21 +104,24 @@ class PipelineTaskRepository(BaseRepository[PipelineTask]):
         status: str | None = None,
         result: dict | None = None,
         error_message: str | None = None,
+        commit: bool = True,
     ) -> PipelineTask:
+        """commit=False: chỉ gán giá trị, service tự commit (gộp cùng event / việc khác)."""
         task.progress = progress
         if stage_message is not None:
             task.stage_message = stage_message
         if status is not None:
             task.status = status
             if status == "processing" and not task.started_at:
-                task.started_at = datetime.now(timezone.utc)
-            elif status in ("completed", "failed", "cancelled") and not task.finished_at:
-                task.finished_at = datetime.now(timezone.utc)
+                task.started_at = datetime.now(UTC)
+            elif status in TERMINAL_STATUSES and not task.finished_at:
+                task.finished_at = datetime.now(UTC)
         if result is not None:
             task.result = result
         if error_message is not None:
             task.error_message = error_message
 
-        self.db.commit()
-        self.db.refresh(task)
+        if commit:
+            self.db.commit()
+            self.db.refresh(task)
         return task

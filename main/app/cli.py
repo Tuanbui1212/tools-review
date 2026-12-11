@@ -69,6 +69,7 @@ def _seed_dev(_: argparse.Namespace) -> int:
         users = UserRepository(db)
         service = get_user_service(db)
         admin = None
+        root = None  # sub mẫu do root1 tạo để root1 thấy dự án của chúng (D060)
         for username, password, role, display_name in DEV_ACCOUNTS:
             existing = users.get_by_username(username)
             if existing is not None:
@@ -78,6 +79,7 @@ def _seed_dev(_: argparse.Namespace) -> int:
                 db.commit()
                 print(f"- {username}: đã cập nhật mật khẩu '{password}'")
                 admin = admin or (existing if existing.system_role == "admin" else None)
+                root = root or (existing if existing.system_role == "root" else None)
                 continue
             data = UserCreate(
                 username=username,
@@ -88,8 +90,12 @@ def _seed_dev(_: argparse.Namespace) -> int:
             )
             if role == "admin":
                 admin = service.bootstrap_admin(data)
+            elif role == "sub" and root is not None:
+                service.create_user(root, data)
             elif admin is not None:
-                service.create_user(admin, data)
+                created = service.create_user(admin, data)
+                if role == "root":
+                    root = created
             else:
                 print(f"- {username}: bỏ qua vì chưa có admin để tạo", file=sys.stderr)
                 continue
@@ -97,9 +103,20 @@ def _seed_dev(_: argparse.Namespace) -> int:
     return 0
 
 
+def _sweep_tasks(_: argparse.Namespace) -> int:
+    from app.services.pipeline_task_service import PipelineTaskService
+
+    with SessionLocal() as db:
+        count = PipelineTaskService(db).sweep_stale_tasks()
+    print(f"Đã đánh lỗi {count} task treo.")
+    return 0
+
+
 def _auth_google_drive(args: argparse.Namespace) -> int:
     client_id = getattr(args, "client_id", None) or input("Nhập Google Drive Client ID: ").strip()
-    client_secret = getattr(args, "client_secret", None) or input("Nhập Google Drive Client Secret: ").strip()
+    client_secret = (
+        getattr(args, "client_secret", None) or input("Nhập Google Drive Client Secret: ").strip()
+    )
 
     if not client_id or not client_secret:
         print("Lỗi: Client ID và Client Secret không được để trống.", file=sys.stderr)
@@ -136,6 +153,7 @@ def _auth_google_drive(args: argparse.Namespace) -> int:
         print("=" * 70 + "\n", flush=True)
 
         import subprocess
+
         try:
             subprocess.Popen(f'cmd /c start "" "{auth_url}"', shell=True)
         except Exception:
@@ -149,7 +167,11 @@ def _auth_google_drive(args: argparse.Namespace) -> int:
             creds = flow.run_local_server(port=0, prompt="consent", access_type="offline")
 
         if not creds.refresh_token:
-            print("Cảnh báo: Không nhận được refresh_token. Hãy chắc chắn bạn đã chọn 'Cho phép'.", file=sys.stderr, flush=True)
+            print(
+                "Cảnh báo: Không nhận được refresh_token. Hãy chắc chắn bạn đã chọn 'Cho phép'.",
+                file=sys.stderr,
+                flush=True,
+            )
             return 1
 
         print("\n" + "=" * 60)
@@ -161,7 +183,8 @@ def _auth_google_drive(args: argparse.Namespace) -> int:
         print("STORAGE_BACKEND=google_drive")
 
         # Tự động tạo thư mục gốc ComicReviewTool_5TB
-        from app.integrations.google_drive import GoogleDriveClient
+        from crt_shared.google_drive import GoogleDriveClient
+
         drive = GoogleDriveClient(client_id, client_secret, creds.refresh_token)
         root_id = drive.find_or_create_folder("ComicReviewTool_5TB")
         print(f"GOOGLE_DRIVE_ROOT_FOLDER_ID={root_id}")
@@ -214,10 +237,19 @@ def main(argv: list[str] | None = None) -> int:
     seed_dev = commands.add_parser("seed-dev", help="Tạo tài khoản mẫu (chỉ khi phát triển)")
     seed_dev.set_defaults(handler=_seed_dev)
 
-    auth_gdrive = commands.add_parser("auth-google-drive", help="Xác thực OAuth2 kết nối 5TB Google Drive")
+    sweep = commands.add_parser(
+        "sweep-tasks", help="Đánh lỗi các task treo (worker chết giữa chừng / mất liên lạc)"
+    )
+    sweep.set_defaults(handler=_sweep_tasks)
+
+    auth_gdrive = commands.add_parser(
+        "auth-google-drive", help="Xác thực OAuth2 kết nối 5TB Google Drive"
+    )
     auth_gdrive.add_argument("--client-id", help="Google Cloud OAuth Client ID")
     auth_gdrive.add_argument("--client-secret", help="Google Cloud OAuth Client Secret")
-    auth_gdrive.add_argument("--is-web", action="store_true", help="Nếu OAuth client tạo dưới dạng Web Application")
+    auth_gdrive.add_argument(
+        "--is-web", action="store_true", help="Nếu OAuth client tạo dưới dạng Web Application"
+    )
     auth_gdrive.set_defaults(handler=_auth_google_drive)
 
     args = parser.parse_args(argv)

@@ -1,3 +1,4 @@
+import logging
 from logging.config import fileConfig
 
 from sqlalchemy import engine_from_config, pool
@@ -11,8 +12,11 @@ config = context.config
 if not config.get_main_option("sqlalchemy.url"):
     config.set_main_option("sqlalchemy.url", get_settings().database_url)
 
-if config.config_file_name is not None:
-    fileConfig(config.config_file_name)
+# Chạy migrate trong process đã cấu hình log (test, app) thì giữ nguyên: fileConfig sẽ gỡ handler
+# ghi file của root logger và tắt các logger crt.* đã tạo. Chạy `alembic` từ dòng lệnh thì vẫn
+# dùng cấu hình log trong alembic.ini như cũ.
+if config.config_file_name is not None and not logging.getLogger().handlers:
+    fileConfig(config.config_file_name, disable_existing_loggers=False)
 
 target_metadata = Base.metadata
 

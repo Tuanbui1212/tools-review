@@ -50,7 +50,11 @@ def test_seed_dev_creates_sample_accounts_once(cli_db: Session, client, login) -
 
 def test_seed_dev_refuses_in_production(cli_db: Session, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
-        cli, "get_settings", lambda: Settings(environment="production", jwt_secret="x" * 40)
+        cli,
+        "get_settings",
+        lambda: Settings(
+            environment="production", jwt_secret="x" * 40, internal_api_token="y" * 40
+        ),
     )
 
     assert cli.main(["seed-dev"]) == 1

@@ -8,6 +8,7 @@ Create Date: 2026-11-03
 from collections.abc import Sequence
 
 import sqlalchemy as sa
+
 from alembic import op
 
 revision: str = "0006_chapter_panels"
@@ -61,7 +62,9 @@ def upgrade() -> None:
         sa.CheckConstraint("bbox_width > 0", name="ck_chapter_panels_bbox_width_positive"),
         sa.CheckConstraint("bbox_height > 0", name="ck_chapter_panels_bbox_height_positive"),
         sa.CheckConstraint("panel_number >= 1", name="ck_chapter_panels_panel_number_positive"),
-        sa.CheckConstraint("panel_index_in_page >= 1", name="ck_chapter_panels_panel_index_positive"),
+        sa.CheckConstraint(
+            "panel_index_in_page >= 1", name="ck_chapter_panels_panel_index_positive"
+        ),
     )
 
     op.create_index(
@@ -86,4 +89,3 @@ def downgrade() -> None:
     op.drop_index("ix_chapter_panels_chapter_page_id", table_name="chapter_panels")
     op.drop_index("ix_chapter_panels_chapter_id", table_name="chapter_panels")
     op.drop_table("chapter_panels")
-

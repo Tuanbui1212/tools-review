@@ -107,7 +107,7 @@ class UserRepository(BaseRepository[User]):
                 )
             )
         total = self.db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
-        items = (
-            self.db.scalars(stmt.order_by(User.username.asc()).offset(offset).limit(limit)).all()
-        )
+        items = self.db.scalars(
+            stmt.order_by(User.username.asc()).offset(offset).limit(limit)
+        ).all()
         return items, total

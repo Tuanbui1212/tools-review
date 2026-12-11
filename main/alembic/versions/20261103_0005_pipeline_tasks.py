@@ -8,8 +8,9 @@ Create Date: 2026-11-03
 from collections.abc import Sequence
 
 import sqlalchemy as sa
-from alembic import op
 from sqlalchemy.dialects.postgresql import JSONB
+
+from alembic import op
 
 revision: str = "0005_pipeline_tasks"
 down_revision: str | None = "0004_chapters_and_pages"

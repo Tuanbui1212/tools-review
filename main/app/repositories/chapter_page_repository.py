@@ -49,7 +49,8 @@ class ChapterPageRepository(BaseRepository[ChapterPage]):
         if set(page_ids) != set(current_pages.keys()):
             raise ValueError("Danh sách page_ids không khớp với danh sách trang của chapter")
 
-        # Bước 1: Gán page_number tạm thời sang số dương lớn để tránh vi phạm UniqueConstraint và thoả mãn CheckConstraint >= 1
+        # Bước 1: Gán page_number tạm sang số dương lớn để tránh vi phạm UniqueConstraint
+        # và vẫn thoả CheckConstraint >= 1
         for p in current_pages.values():
             p.page_number = 1_000_000 + p.id
             self.db.add(p)
@@ -61,7 +62,7 @@ class ChapterPageRepository(BaseRepository[ChapterPage]):
             p.page_number = idx
             self.db.add(p)
 
-        self.db.commit()
+        self.db.flush()  # service commit (cùng transaction với việc đánh số lại panel)
         return self.list_by_chapter(chapter.id)
 
     def delete_page_and_reindex(self, chapter: Chapter, page: ChapterPage) -> None:
@@ -70,17 +71,14 @@ class ChapterPageRepository(BaseRepository[ChapterPage]):
         self.db.flush()
 
         # Lấy các trang phía sau và dồn lại số trang
-        subsequent_pages = (
-            self.db.scalars(
-                select(ChapterPage)
-                .where(
-                    ChapterPage.chapter_id == chapter.id,
-                    ChapterPage.page_number > deleted_number,
-                )
-                .order_by(ChapterPage.page_number.asc())
+        subsequent_pages = self.db.scalars(
+            select(ChapterPage)
+            .where(
+                ChapterPage.chapter_id == chapter.id,
+                ChapterPage.page_number > deleted_number,
             )
-            .all()
-        )
+            .order_by(ChapterPage.page_number.asc())
+        ).all()
 
         for p in subsequent_pages:
             p.page_number -= 1
@@ -90,7 +88,7 @@ class ChapterPageRepository(BaseRepository[ChapterPage]):
         if chapter.total_pages == 0:
             chapter.status = "draft"
         self.db.add(chapter)
-        self.db.commit()
+        self.db.flush()  # service commit
 
     def clear_all_pages(self, chapter: Chapter) -> list[str]:
         """Xoá toàn bộ trang và trả về danh sách đường dẫn file để xoá trên đĩa."""
@@ -101,5 +99,5 @@ class ChapterPageRepository(BaseRepository[ChapterPage]):
         chapter.total_pages = 0
         chapter.status = "draft"
         self.db.add(chapter)
-        self.db.commit()
+        self.db.flush()  # service commit
         return file_paths

@@ -34,8 +34,10 @@ class ProjectRepository(BaseRepository[Project]):
         is_owner = Project.owner_id == actor.id
 
         if actor.system_role == "root":
-            # Root thấy project mình tham gia + project có owner là sub
-            sub_owner = Project.owner_id.in_(select(User.id).where(User.system_role == "sub"))
+            # Root thấy project mình tham gia + project có owner là sub do chính Root này tạo
+            sub_owner = Project.owner_id.in_(
+                select(User.id).where(User.system_role == "sub", User.created_by == actor.id)
+            )
             return or_(is_member, is_owner, sub_owner)
 
         # Sub chỉ thấy project mình là thành viên hoặc owner

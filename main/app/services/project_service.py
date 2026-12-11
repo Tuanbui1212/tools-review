@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 from app.core.errors import BadRequestError, ConflictError, ForbiddenError, NotFoundError
 from app.models.project import Project, ProjectInvitation, ProjectMember
 from app.models.user import User
+from app.repositories.pipeline_task_repository import PipelineTaskRepository
 from app.repositories.project_invitation_repository import ProjectInvitationRepository
 from app.repositories.project_member_repository import ProjectMemberRepository
 from app.repositories.project_repository import ProjectRepository
@@ -22,6 +23,7 @@ from app.schemas.project import (
     ProjectUpdate,
 )
 from app.services.project_policy import ProjectPolicy
+from app.services.storage_cleanup_service import StorageCleanupService
 
 
 class ProjectService:
@@ -154,6 +156,7 @@ class ProjectService:
             raise NotFoundError("project_not_found", "Không tìm thấy dự án")
         if not ProjectPolicy.can_edit(actor, project, membership):
             raise ForbiddenError("forbidden", "Không có quyền chỉnh sửa dự án này")
+        self._ensure_not_archived(project)
 
         changes = data.model_dump(exclude_unset=True)
 
@@ -166,6 +169,13 @@ class ProjectService:
             new_owner = self.users.get(changes["owner_id"])
             if new_owner is None or new_owner.status != "active":
                 raise BadRequestError("invalid_owner", "Tài khoản nhận quyền sở hữu không hợp lệ")
+
+            # Owner cũ trở thành member thường (nếu không, họ vẫn giữ toàn quyền owner)
+            previous_owner_id = project.owner_id
+            if previous_owner_id != new_owner.id:
+                previous_m = self.members.get_membership(project.id, previous_owner_id)
+                if previous_m is not None:
+                    previous_m.role = "member"
 
             project.owner_id = new_owner.id
             existing_m = self.members.get_membership(project.id, new_owner.id)
@@ -198,9 +208,19 @@ class ProjectService:
             raise NotFoundError("project_not_found", "Không tìm thấy dự án")
         if not ProjectPolicy.can_delete(actor, project, membership):
             raise ForbiddenError("forbidden", "Không có quyền xoá dự án này")
+        self._ensure_not_archived(project)
+        active = PipelineTaskRepository(self.db).get_active_for_project(project_id)
+        if active is not None:
+            raise ConflictError(
+                "project_busy",
+                "Dự án đang có tác vụ chạy (cắt khung / OCR). Hãy chờ xong hoặc huỷ tác vụ trước.",
+                {"task_id": active.task_id, "task_type": active.task_type},
+            )
 
         project.deleted_at = datetime.now(UTC)
         self._commit()
+        # Ảnh mọi chapter vào _trash trên Drive (D074); khôi phục trong TRASH_RETENTION_DAYS ngày
+        StorageCleanupService(self.db).trash_project_folders(project_id)
 
     def list_members(self, actor: User, project_id: int) -> Sequence[ProjectMemberRead]:
         project = self.projects.get(project_id)
@@ -234,6 +254,7 @@ class ProjectService:
             raise NotFoundError("project_not_found", "Không tìm thấy dự án")
         if not ProjectPolicy.can_manage_members(actor, project, membership):
             raise ForbiddenError("forbidden", "Không có quyền mời thành viên vào dự án này")
+        self._ensure_not_archived(project)
 
         target_user = self.users.get_by_login(identifier)
         if target_user is None or target_user.status != "active":
@@ -269,6 +290,7 @@ class ProjectService:
         if not ProjectPolicy.can_view(actor, project, membership):
             raise NotFoundError("project_not_found", "Không tìm thấy dự án")
 
+        self._ensure_not_archived(project)
         target_m = self.members.get_membership(project_id, target_user_id)
         if target_m is None:
             raise NotFoundError("member_not_found", "Thành viên không thuộc dự án này")
@@ -278,6 +300,12 @@ class ProjectService:
         if not is_self and not ProjectPolicy.can_manage_members(actor, project, membership):
             raise ForbiddenError("forbidden", "Không có quyền xoá thành viên khỏi dự án")
 
+        # Chủ sở hữu hiện tại (projects.owner_id) luôn có quyền qua owner_id,
+        # xoá membership không có tác dụng
+        if target_user_id == project.owner_id:
+            raise BadRequestError(
+                "cannot_remove_owner", "Chủ sở hữu phải chuyển quyền sở hữu trước khi rời dự án"
+            )
         if target_m.role == "owner" and self.members.count_owners(project_id) <= 1:
             raise BadRequestError(
                 "cannot_remove_last_owner", "Không thể xoá hoặc rời khi là owner duy nhất của dự án"
@@ -296,6 +324,12 @@ class ProjectService:
 
         if invitation.status != "pending":
             raise BadRequestError("invitation_not_pending", "Lời mời này đã được phản hồi trước đó")
+        if accept:
+            project = self.projects.get(invitation.project_id)
+            if project is None or project.deleted_at is not None:
+                raise BadRequestError(
+                    "project_archived", "Dự án đã được lưu trữ, không thể tham gia"
+                )
 
         now = datetime.now(UTC)
         if accept:
@@ -340,6 +374,39 @@ class ProjectService:
             offset=page.offset,
             limit=page.page_size,
         )
+
+    @staticmethod
+    def _ensure_not_archived(project: Project) -> None:
+        """Dự án đã lưu trữ (xoá mềm) chỉ được xem, muốn sửa phải khôi phục trước."""
+        if project.deleted_at is not None:
+            raise ConflictError(
+                "project_archived",
+                "Dự án đã được lưu trữ. Hãy khôi phục dự án trước khi chỉnh sửa.",
+            )
+
+    def restore_project(self, actor: User, project_id: int) -> Project:
+        project = self.projects.get(project_id)
+        if project is None:
+            raise NotFoundError("project_not_found", "Không tìm thấy dự án")
+        membership = self.members.get_membership(project_id, actor.id)
+        if not ProjectPolicy.can_view(actor, project, membership):
+            raise NotFoundError("project_not_found", "Không tìm thấy dự án")
+        if not ProjectPolicy.can_delete(actor, project, membership):
+            raise ForbiddenError("forbidden", "Không có quyền khôi phục dự án này")
+        if project.deleted_at is None:
+            return project
+        cleanup = StorageCleanupService(self.db)
+        if cleanup.is_restore_expired(project.deleted_at):
+            days = cleanup.settings.trash_retention_days
+            raise ConflictError(
+                "restore_expired",
+                f"Dự án đã xoá quá {days} ngày: ảnh đã bị dọn, không khôi phục được nữa.",
+            )
+        # Đưa ảnh về chỗ cũ TRƯỚC: Drive lỗi -> 503, DB chưa đổi, người dùng thử lại được
+        cleanup.restore_project_folders(project_id)
+        project.deleted_at = None
+        self._commit()
+        return project
 
     def _commit(self) -> None:
         try:

@@ -57,5 +57,8 @@ def test_token_hash_is_stable_and_not_plain() -> None:
 def test_production_requires_jwt_secret() -> None:
     with pytest.raises(ValueError):
         Settings(environment="production")
-    assert Settings(environment="production", jwt_secret="x" * 40).jwt_secret == "x" * 40
+    with pytest.raises(ValueError):
+        Settings(environment="production", jwt_secret="x" * 40)  # thiếu INTERNAL_API_TOKEN
+    settings = Settings(environment="production", jwt_secret="x" * 40, internal_api_token="y" * 40)
+    assert settings.jwt_secret == "x" * 40
     assert get_settings().jwt_secret

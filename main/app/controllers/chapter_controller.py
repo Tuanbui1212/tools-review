@@ -1,9 +1,9 @@
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, File, Query, Response, UploadFile, status
-from fastapi.responses import FileResponse
 
-from app.core.dependencies import CurrentUser, CurrentUserOrQuery, get_chapter_service
+from app.core.dependencies import CurrentUser, MediaViewer, get_chapter_service
+from app.core.errors import PayloadTooLargeError
 from app.schemas.chapter import (
     ChapterCreate,
     ChapterListResponse,
@@ -13,6 +13,11 @@ from app.schemas.chapter import (
     ChapterUpdate,
 )
 from app.services.chapter_service import ChapterService
+from app.services.image_ingest_service import (
+    MAX_IMAGE_SIZE_BYTES,
+    MAX_UPLOAD_BATCH_BYTES,
+    MAX_ZIP_SIZE_BYTES,
+)
 
 router = APIRouter(tags=["chapters"])
 
@@ -20,6 +25,7 @@ ChapterServiceDep = Annotated[ChapterService, Depends(get_chapter_service)]
 
 
 # --- Nhóm API Chapter theo Project ---
+
 
 @router.get("/projects/{project_id}/chapters", response_model=ChapterListResponse)
 def list_chapters(
@@ -41,7 +47,11 @@ def list_chapters(
     return ChapterListResponse(items=list(items), total=total)
 
 
-@router.post("/projects/{project_id}/chapters", response_model=ChapterRead, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/projects/{project_id}/chapters",
+    response_model=ChapterRead,
+    status_code=status.HTTP_201_CREATED,
+)
 def create_chapter(
     project_id: int,
     body: ChapterCreate,
@@ -52,6 +62,7 @@ def create_chapter(
 
 
 # --- Nhóm API Chapter chi tiết ---
+
 
 @router.get("/chapters/{chapter_id}", response_model=ChapterRead)
 def get_chapter(
@@ -84,30 +95,52 @@ def delete_chapter(
 
 # --- Nhóm API Upload & Trang ảnh ---
 
+
+def _read_limited(upload: UploadFile, limit: int, too_large_message: str) -> bytes:
+    """Đọc file tải lên nhưng dừng ngay khi vượt giới hạn (không nạp cả file khổng lồ vào RAM)."""
+    data = upload.file.read(limit + 1)
+    if len(data) > limit:
+        raise PayloadTooLargeError("file_too_large", too_large_message)
+    return data
+
+
+# Endpoint upload là hàm đồng bộ (def): FastAPI chạy trong threadpool, nên việc nặng
+# (giải mã ảnh, băm, giải nén ZIP, ghi đĩa) không chặn vòng lặp sự kiện của cả server.
 @router.post("/chapters/{chapter_id}/upload-images", response_model=list[ChapterPageRead])
-async def upload_images(
+def upload_images(
     chapter_id: int,
     actor: CurrentUser,
     service: ChapterServiceDep,
     files: list[UploadFile] = File(...),
 ) -> list[ChapterPageRead]:
     raw_files: list[tuple[str, bytes]] = []
+    total = 0
     for f in files:
-        content = await f.read()
-        raw_files.append((f.filename or "unknown.jpg", content))
+        name = f.filename or "unknown.jpg"
+        content = _read_limited(
+            f, MAX_IMAGE_SIZE_BYTES, f"File {name} vượt quá dung lượng tối đa 20MB"
+        )
+        total += len(content)
+        if total > MAX_UPLOAD_BATCH_BYTES:
+            raise PayloadTooLargeError(
+                "upload_too_large", "Tổng dung lượng một lần tải lên vượt quá 500MB"
+            )
+        raw_files.append((name, content))
 
     service.upload_images(actor, chapter_id, raw_files)
     return service.list_pages(actor, chapter_id)
 
 
 @router.post("/chapters/{chapter_id}/upload-zip", response_model=list[ChapterPageRead])
-async def upload_zip(
+def upload_zip(
     chapter_id: int,
     actor: CurrentUser,
     service: ChapterServiceDep,
     file: UploadFile = File(...),
 ) -> list[ChapterPageRead]:
-    zip_content = await file.read()
+    zip_content = _read_limited(
+        file, MAX_ZIP_SIZE_BYTES, "File ZIP vượt quá dung lượng tối đa 300MB"
+    )
     service.upload_zip(actor, chapter_id, zip_content)
     return service.list_pages(actor, chapter_id)
 
@@ -156,8 +189,9 @@ def clear_all_pages(
 def get_page_file(
     chapter_id: int,
     page_id: int,
-    actor: CurrentUserOrQuery,
+    viewer: MediaViewer,
     service: ChapterServiceDep,
-) -> FileResponse:
-    file_path = service.get_page_file_path(actor, chapter_id, page_id)
-    return FileResponse(path=file_path)
+) -> Response:
+    """Xem ảnh trang (đọc từ Google Drive, có cache RAM). Kiểm tra lại quyền xem mỗi lần."""
+    content, mime = service.get_page_image(viewer, chapter_id, page_id)
+    return Response(content, media_type=mime, headers={"Cache-Control": "private, max-age=86400"})

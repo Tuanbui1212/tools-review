@@ -99,6 +99,9 @@ class ChapterPage(IdMixin, Base):
     height: Mapped[int] = mapped_column(Integer, nullable=False)
     mime_type: Mapped[str] = mapped_column(String(50), nullable=False)
     file_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    # Kết quả cắt khung (M05) lần gần nhất của trang: None (chưa cắt) | "ok" | "error"
+    panel_status: Mapped[str | None] = mapped_column(String(16))
+    panel_error: Mapped[str | None] = mapped_column(Text)
     is_duplicate_hash: Mapped[bool] = mapped_column(
         Boolean,
         default=False,

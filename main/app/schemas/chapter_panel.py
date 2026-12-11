@@ -26,6 +26,9 @@ class ChapterPanelCreate(ChapterPanelBase):
 class ChapterPanelRead(ChapterPanelBase):
     model_config = ConfigDict(from_attributes=True)
 
+    ocr_status: str | None = None
+    ocr_error: str | None = None
+
     id: int
     chapter_id: int
     chapter_page_id: int
@@ -58,3 +61,17 @@ class PagePanelsUpdate(BaseModel):
 class ChapterPanelsReorder(BaseModel):
     panel_ids: list[int] = Field(min_length=1, description="Danh sách ID panel theo thứ tự đọc mới")
 
+
+class ItemStatus(BaseModel):
+    """Worker báo kết quả xử lý từng trang (M05) / từng khung (M06)."""
+
+    id: int
+    status: str = Field(pattern="^(ok|error)$")
+    error: str | None = None
+
+
+class ExtractPanelsRequest(BaseModel):
+    page_ids: list[int] | None = Field(
+        default=None,
+        description="Chỉ cắt lại các trang này (vd. các trang lỗi). Bỏ trống = cả chapter",
+    )

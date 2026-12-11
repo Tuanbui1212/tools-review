@@ -1,0 +1,118 @@
+"""Kiểm tra quyền truy cập dự án / chapter dùng chung cho mọi module (M03–M06).
+
+Mọi nơi đều đi qua ProjectPolicy (M02) để luật phân quyền chỉ có một chỗ:
+- Không được xem  -> 404 (không lộ sự tồn tại của dự án, M02 mục 2.3).
+- Xem được nhưng không được sửa -> 403.
+- Dự án đã lưu trữ (xoá mềm): chỉ xem được, mọi thao tác sửa -> 409 `project_archived` (D061).
+"""
+
+from sqlalchemy.orm import Session
+
+from app.core.errors import ConflictError, ForbiddenError, NotFoundError
+from app.models.chapter import Chapter
+from app.models.pipeline_task import PipelineTask
+from app.models.project import Project
+from app.models.user import User
+from app.repositories.chapter_repository import ChapterRepository
+from app.repositories.pipeline_task_repository import PipelineTaskRepository
+from app.repositories.project_member_repository import ProjectMemberRepository
+from app.repositories.project_repository import ProjectRepository
+from app.services.project_policy import ProjectPolicy
+
+# Tên hiển thị của các loại task khi báo chapter đang bận
+TASK_LABELS = {
+    "ai.extract_panels": "cắt khung tranh",
+    "ai.extract_dialogues": "nhận diện lời thoại",
+}
+
+
+class ProjectAccess:
+    def __init__(self, db: Session) -> None:
+        self.db = db
+        self.projects = ProjectRepository(db)
+        self.members = ProjectMemberRepository(db)
+        self.chapters = ChapterRepository(db)
+
+    def project_for_view(self, actor: User, project_id: int) -> Project:
+        """Dự án xem được (kể cả đã lưu trữ)."""
+        project = self.projects.get(project_id)
+        if project is None:
+            raise NotFoundError("project_not_found", "Không tìm thấy dự án")
+        membership = self.members.get_membership(project.id, actor.id)
+        if not ProjectPolicy.can_view(actor, project, membership):
+            raise NotFoundError("project_not_found", "Không tìm thấy dự án")
+        return project
+
+    def project_for_edit(
+        self, actor: User, project_id: int, *, allow_archived: bool = False
+    ) -> Project:
+        """allow_archived=True: thao tác vẫn được làm trên dự án đã lưu trữ (vd. huỷ task)."""
+        project = self.project_for_view(actor, project_id)
+        self._check_edit(
+            actor, project, "Bạn không có quyền chỉnh sửa dự án này", allow_archived=allow_archived
+        )
+        return project
+
+    def chapter_for_view(self, actor: User, chapter_id: int) -> tuple[Chapter, Project]:
+        chapter = self.chapters.get(chapter_id)
+        if chapter is None or chapter.deleted_at is not None:
+            raise NotFoundError("chapter_not_found", "Không tìm thấy chapter")
+        try:
+            project = self.project_for_view(actor, chapter.project_id)
+        except NotFoundError:
+            raise NotFoundError("chapter_not_found", "Không tìm thấy chapter") from None
+        return chapter, project
+
+    def chapter_for_edit(self, actor: User, chapter_id: int) -> tuple[Chapter, Project]:
+        chapter, project = self.chapter_for_view(actor, chapter_id)
+        self._check_edit(actor, project, "Bạn không có quyền chỉnh sửa chapter này")
+        return chapter, project
+
+    def chapter_for_delete(self, actor: User, chapter_id: int) -> tuple[Chapter, Project]:
+        chapter, project = self.chapter_for_view(actor, chapter_id)
+        membership = self.members.get_membership(project.id, actor.id)
+        if not ProjectPolicy.can_delete(actor, project, membership):
+            raise ForbiddenError(
+                "forbidden", "Chỉ chủ sở hữu hoặc quản lý mới có quyền xoá tập truyện này"
+            )
+        self._ensure_not_archived(project)
+        return chapter, project
+
+    def _check_edit(
+        self, actor: User, project: Project, message: str, *, allow_archived: bool = False
+    ) -> None:
+        membership = self.members.get_membership(project.id, actor.id)
+        if not ProjectPolicy.can_edit(actor, project, membership):
+            raise ForbiddenError("forbidden", message)
+        if not allow_archived:
+            self._ensure_not_archived(project)
+
+    @staticmethod
+    def _ensure_not_archived(project: Project) -> None:
+        if project.deleted_at is not None:
+            raise ConflictError(
+                "project_archived",
+                "Dự án đã được lưu trữ. Hãy khôi phục dự án trước khi chỉnh sửa.",
+            )
+
+
+def lock_idle_chapter(db: Session, chapter: Chapter) -> None:
+    """Khoá dòng chapter rồi kiểm tra chapter không có task cắt khung / OCR đang chạy.
+
+    Gọi trước mọi thao tác ghi lên trang / panel / lời thoại. Khoá giữ tới khi commit,
+    nên 2 request cùng lúc (bấm 2 lần) không thể cùng vượt qua kiểm tra.
+    Chapter đang bận -> 409 `chapter_busy`.
+    """
+    ChapterRepository(db).lock(chapter.id)
+    active = PipelineTaskRepository(db).get_active_for_chapter(chapter.id)
+    if active is not None:
+        raise_chapter_busy(active)
+
+
+def raise_chapter_busy(task: PipelineTask) -> None:
+    label = TASK_LABELS.get(task.task_type, task.task_type)
+    raise ConflictError(
+        "chapter_busy",
+        f"Chapter đang chạy tác vụ {label}. Hãy chờ tác vụ xong hoặc huỷ tác vụ trước.",
+        {"task_id": task.task_id, "task_type": task.task_type},
+    )

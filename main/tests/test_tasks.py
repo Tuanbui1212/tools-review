@@ -1,5 +1,6 @@
 from collections.abc import Callable
 
+from conftest import INTERNAL_HEADERS
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
@@ -78,6 +79,7 @@ def test_pipeline_task_service_and_api(
             "stage_message": "Đang cắt khung trang 12/24",
             "status": "processing",
         },
+        headers=INTERNAL_HEADERS,
     )
     assert update_res.status_code == 200
     updated_data = update_res.json()

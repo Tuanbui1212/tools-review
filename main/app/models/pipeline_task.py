@@ -1,7 +1,18 @@
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import BigInteger, DateTime, ForeignKey, Identity, Index, Integer, String, Text, func
+from sqlalchemy import (
+    BigInteger,
+    DateTime,
+    ForeignKey,
+    Identity,
+    Index,
+    Integer,
+    String,
+    Text,
+    func,
+    text,
+)
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -34,6 +45,15 @@ class PipelineTask(Base):
     result: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
     error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
 
+    # Theo dõi worker (D072): async = task chạy nền; sync = Main gửi rồi chờ kết quả (cắt lại /
+    # quét lại 1 trang, OCR vùng). worker_name = "<WORKER_NAME>@<máy>:<pid>" của lần báo gần nhất.
+    mode: Mapped[str] = mapped_column(String(16), nullable=False, default="async")
+    worker_name: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    attempt: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    last_heartbeat_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+
     created_by: Mapped[int | None] = mapped_column(
         BigInteger, ForeignKey("users.id", ondelete="SET NULL"), nullable=True
     )
@@ -58,4 +78,36 @@ class PipelineTask(Base):
     __table_args__ = (
         Index("ix_pipeline_tasks_project_status", "project_id", "status"),
         Index("ix_pipeline_tasks_chapter_type", "chapter_id", "task_type"),
+        Index(
+            "ix_pipeline_tasks_active_heartbeat",
+            "status",
+            "last_heartbeat_at",
+            postgresql_where=text("status IN ('pending', 'processing')"),
+        ),
     )
+
+
+class PipelineTaskEvent(Base):
+    """Lịch sử 1 task: mỗi lần đổi trạng thái / huỷ / bị đánh lỗi / giao lại ghi 1 dòng (D072)."""
+
+    __tablename__ = "pipeline_task_events"
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(always=True), primary_key=True)
+    task_pk: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("pipeline_tasks.id", ondelete="CASCADE"), nullable=False
+    )
+    # created | status | reassigned | late_report | cancelled | stale | dispatch_failed
+    event: Mapped[str] = mapped_column(String(32), nullable=False)
+    from_status: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    to_status: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    progress: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    message: Mapped[str | None] = mapped_column(Text, nullable=True)
+    worker_name: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    source: Mapped[str] = mapped_column(
+        String(16), nullable=False
+    )  # main | worker | user | sweeper
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+    __table_args__ = (Index("ix_pipeline_task_events_task_created", "task_pk", "created_at"),)

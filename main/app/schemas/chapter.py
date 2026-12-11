@@ -30,6 +30,8 @@ class ChapterPageRead(BaseModel):
     mime_type: str
     file_hash: str
     is_duplicate_hash: bool
+    panel_status: str | None = None
+    panel_error: str | None = None
     file_url: str | None = None
     created_at: datetime
 
@@ -54,4 +56,6 @@ class ChapterListResponse(BaseModel):
 
 
 class ChapterReorderRequest(BaseModel):
-    page_ids: list[int] = Field(..., min_length=1, description="Danh sách ID các trang theo thứ tự mới")
+    page_ids: list[int] = Field(
+        ..., min_length=1, description="Danh sách ID các trang theo thứ tự mới"
+    )

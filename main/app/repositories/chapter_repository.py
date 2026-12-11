@@ -1,5 +1,5 @@
 from collections.abc import Sequence
-from datetime import datetime
+from datetime import UTC, datetime
 
 from sqlalchemy import func, select
 
@@ -53,7 +53,13 @@ class ChapterRepository(BaseRepository[Chapter]):
         items = self.db.scalars(stmt).all()
         return items, total
 
+    def lock(self, chapter_id: int) -> Chapter | None:
+        """Khoá dòng chapter (SELECT ... FOR UPDATE) tới hết transaction hiện tại."""
+        stmt = select(Chapter).where(Chapter.id == chapter_id).with_for_update()
+        return self.db.scalar(stmt)
+
     def soft_delete(self, chapter: Chapter) -> None:
-        chapter.deleted_at = datetime.now()
+        """Xoá mềm: chỉ đánh dấu, giữ nguyên file ảnh để khôi phục được (D026)."""
+        chapter.deleted_at = datetime.now(UTC)
         self.db.add(chapter)
         self.db.commit()

@@ -1,9 +1,18 @@
 # Main server: API + hạ tầng dùng chung (PostgreSQL, Redis, MinIO).
-# Worker là service riêng, chạy ở server khác: xem ../worker/docker-compose.yml (D045).
+# Worker là service riêng, chạy ở server khác: xem ../worker-*/docker-compose.yml (D045).
+# Batch dọn dẹp (task kẹt, _trash Drive, file mồ côi) là process riêng: ../batch/ (D074).
 name: crt-main
 
 services:
   postgres:
+    container_name: crt-postgres
+    restart: unless-stopped
+    # Log console Docker: tối đa 3 file x 10 MB / container (không phình ổ đĩa)
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     image: pgvector/pgvector:pg17
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-crt}
@@ -20,6 +29,14 @@ services:
       retries: 10
 
   redis:
+    container_name: crt-redis
+    restart: unless-stopped
+    # Log console Docker: tối đa 3 file x 10 MB / container (không phình ổ đĩa)
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     image: redis:7.4-alpine
     ports:
       - "6379:6379"
@@ -44,7 +61,18 @@ services:
 #      - minio-data:/data
 
   api:
-    build: .
+    container_name: crt-main-api
+    restart: unless-stopped
+    # Log console Docker: tối đa 3 file x 10 MB / container (không phình ổ đĩa)
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    build:
+      # Gốc repo: image cần ../shared (D075)
+      context: ..
+      dockerfile: main/Dockerfile
     command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
     env_file:
       - .env
@@ -57,8 +85,14 @@ services:
       S3_BUCKET: ${S3_BUCKET:-crt-files}
       ENVIRONMENT: ${ENVIRONMENT:-development}
       JWT_SECRET: ${JWT_SECRET:-dev-only-insecure-jwt-secret-change-me-in-production}
-      STORAGE_DIR: ${STORAGE_DIR:-/srv/main/storage}
-      STORAGE_BACKEND: ${STORAGE_BACKEND:-google_drive}
+      INTERNAL_API_TOKEN: ${INTERNAL_API_TOKEN:-dev-only-internal-token-change-me-in-production}
+      # Log file: logs/main-YYYY-MM-DD.log (giữ 14 ngày)
+      LOG_DIR: /srv/main/logs
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      LOG_RETENTION_DAYS: ${LOG_RETENTION_DAYS:-14}
+      # File ảnh CHỈ lưu trên Google Drive, không có thư mục storage trên máy (D073)
+      STORAGE_BACKEND: google_drive
+      MEDIA_CACHE_MB: ${MEDIA_CACHE_MB:-256}
       GOOGLE_DRIVE_CLIENT_ID: ${GOOGLE_DRIVE_CLIENT_ID}
       GOOGLE_DRIVE_CLIENT_SECRET: ${GOOGLE_DRIVE_CLIENT_SECRET}
       GOOGLE_DRIVE_REFRESH_TOKEN: ${GOOGLE_DRIVE_REFRESH_TOKEN}
@@ -67,8 +101,9 @@ services:
       - "8000:8000"
     volumes:
       - ./app:/srv/main/app
+      - ../shared/crt_shared:/srv/shared/crt_shared
       - ./alembic:/srv/main/alembic
-      - ./storage:/srv/main/storage
+      - ./logs:/srv/main/logs
     depends_on:
       postgres:
         condition: service_healthy

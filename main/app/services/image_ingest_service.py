@@ -3,13 +3,14 @@ import hashlib
 import io
 import logging
 import re
-import shutil
+import uuid
 import zipfile
 from pathlib import Path
 
 from PIL import Image
 
-from app.core.config import get_settings
+from app.core.errors import NotFoundError
+from app.integrations.file_storage import FileMissingError, FileStorage, get_file_storage
 from app.models.chapter import Chapter, ChapterPage
 
 logger = logging.getLogger(__name__)
@@ -20,6 +21,7 @@ MAX_IMAGE_SIZE_BYTES = 20 * 1024 * 1024  # 20 MB
 MAX_ZIP_SIZE_BYTES = 300 * 1024 * 1024  # 300 MB
 MAX_UNCOMPRESSED_SIZE_BYTES = 1024 * 1024 * 1024  # 1 GB
 MAX_PAGES_PER_CHAPTER = 300
+MAX_UPLOAD_BATCH_BYTES = 500 * 1024 * 1024  # tổng 1 lần tải nhiều ảnh
 
 
 def natural_sort_key(s: str) -> list[int | str]:
@@ -28,38 +30,54 @@ def natural_sort_key(s: str) -> list[int | str]:
 
 
 class ImageIngestService:
-    def __init__(self, base_storage_dir: str | None = None) -> None:
-        self.settings = get_settings()
-        self.base_dir = Path(base_storage_dir or self.settings.storage_dir).resolve()
-        self.base_dir.mkdir(parents=True, exist_ok=True)
+    """Nạp ảnh trang và đọc / ghi / xoá file ảnh. Mọi file nằm trên Google Drive (D073)."""
 
-        self.gdrive_client = None
-        if (
-            self.settings.storage_backend == "google_drive"
-            and self.settings.google_drive_client_id
-            and self.settings.google_drive_client_secret
-            and self.settings.google_drive_refresh_token
-        ):
-            try:
-                from app.integrations.google_drive import GoogleDriveClient
+    def __init__(self, storage: FileStorage | None = None) -> None:
+        self.storage = storage or get_file_storage()
 
-                self.gdrive_client = GoogleDriveClient(
-                    client_id=self.settings.google_drive_client_id,
-                    client_secret=self.settings.google_drive_client_secret,
-                    refresh_token=self.settings.google_drive_refresh_token,
-                    root_folder_id=self.settings.google_drive_root_folder_id,
-                    cache_dir=self.base_dir / "cache",
-                )
-                logger.info("Khởi tạo Google Drive storage client thành công")
-            except Exception as e:
-                logger.error(f"Không thể khởi tạo Google Drive client: {e}")
+    # ------------------------------------------------------------ thư mục trên Drive
 
-    def get_chapter_storage_dir(self, project_id: int, chapter_id: int) -> Path:
-        p = self.base_dir / "projects" / str(project_id) / "chapters" / str(chapter_id) / "pages"
-        p.mkdir(parents=True, exist_ok=True)
-        return p
+    def ensure_chapter_folder(self, chapter: Chapter) -> str:
+        """Thư mục chapter trên Drive (Project_x/Chapter_y); lưu mã vào chapter.storage_dir."""
+        folder = self.storage.chapter_folder(
+            chapter.project_id, chapter.chapter_number, chapter.storage_dir
+        )
+        chapter.storage_dir = folder
+        return folder
 
-    def validate_and_inspect_image(self, content: bytes, filename: str) -> tuple[int, int, str, str]:
+    def save_panel_image(
+        self, chapter: Chapter, content: bytes, filename: str, mime_type: str
+    ) -> str:
+        """Lưu 1 ảnh panel vào thư mục panels của chapter, trả mã file."""
+        folder = self.storage.panels_folder(self.ensure_chapter_folder(chapter))
+        return self.storage.save(content, filename, mime_type, folder)
+
+    def save_panel_images(self, chapter: Chapter, items: list[tuple[str, bytes, str]]) -> list[str]:
+        """Lưu song song nhiều ảnh panel [(tên, bytes, mime)]; 1 ảnh lỗi -> xoá các ảnh đã lưu."""
+        if not items:
+            return []
+        folder = self.storage.panels_folder(self.ensure_chapter_folder(chapter))
+        refs: list[str | None] = [None] * len(items)
+        errors: list[BaseException] = []
+
+        def _save(i: int) -> None:
+            name, content, mime = items[i]
+            refs[i] = self.storage.save(content, name, mime, folder)
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(8, len(items))) as ex:
+            for fut in [ex.submit(_save, i) for i in range(len(items))]:
+                try:
+                    fut.result()
+                except Exception as exc:  # noqa: BLE001 - gom lỗi rồi báo 1 lần
+                    errors.append(exc)
+        if errors:
+            self.trash_files(refs, "upload_failed")
+            raise errors[0]
+        return [r for r in refs if r]
+
+    def validate_and_inspect_image(
+        self, content: bytes, filename: str
+    ) -> tuple[int, int, str, str]:
         """Xác thực magic bytes và lấy thông số ảnh (width, height, mime_type, hash)."""
         if len(content) > MAX_IMAGE_SIZE_BYTES:
             raise ValueError(f"File {filename} vượt quá dung lượng tối đa 20MB")
@@ -90,29 +108,14 @@ class ImageIngestService:
         current_max_page: int,
         existing_hashes: set[str],
     ) -> list[ChapterPage]:
-        """Xử lý danh sách các file ảnh tải lên trực tiếp (lưu Google Drive hoặc Local)."""
+        """Xử lý danh sách các file ảnh tải lên trực tiếp (lưu lên Google Drive)."""
         if len(raw_files) + chapter.total_pages > MAX_PAGES_PER_CHAPTER:
             raise ValueError(f"Chapter không thể vượt quá {MAX_PAGES_PER_CHAPTER} trang")
 
         # Sắp xếp tự nhiên theo tên file
         raw_files.sort(key=lambda x: natural_sort_key(x[0]))
 
-        gdrive_folder_id = None
-        target_dir = None
-        if self.gdrive_client:
-            if chapter.storage_dir and chapter.storage_dir.startswith("gdrive:"):
-                gdrive_folder_id = chapter.storage_dir.replace("gdrive:", "")
-            else:
-                gdrive_folder_id = self.gdrive_client.get_or_create_chapter_folder(
-                    chapter.project_id, chapter.chapter_number
-                )
-                chapter.storage_dir = f"gdrive:{gdrive_folder_id}"
-        else:
-            if chapter.storage_dir and not chapter.storage_dir.startswith("gdrive:"):
-                target_dir = Path(chapter.storage_dir)
-            else:
-                target_dir = self.get_chapter_storage_dir(chapter.project_id, chapter.chapter_number)
-                chapter.storage_dir = str(target_dir)
+        folder = self.ensure_chapter_folder(chapter)
 
         # 1. Xác thực và chuẩn bị metadata cho toàn bộ danh sách ảnh trước
         items_to_process: list[dict] = []
@@ -130,36 +133,29 @@ class ImageIngestService:
             if ext not in ALLOWED_EXTENSIONS:
                 ext = ".jpg" if mime_type == "image/jpeg" else ".png"
 
-            saved_filename = f"page_{page_idx:04d}_{file_hash[:8]}{ext}"
-            items_to_process.append({
-                "page_number": page_idx,
-                "original_filename": original_filename,
-                "content": content,
-                "saved_filename": saved_filename,
-                "mime_type": mime_type,
-                "width": width,
-                "height": height,
-                "file_hash": file_hash,
-                "is_duplicate": is_duplicate,
-            })
+            # Mã ngẫu nhiên: số trang đổi khi xoá / sắp lại trang nhưng tên file thì không,
+            # nên không có nó 2 trang có thể trùng tên file và ghi đè ảnh của nhau.
+            saved_filename = f"page_{page_idx:04d}_{file_hash[:8]}_{uuid.uuid4().hex[:6]}{ext}"
+            items_to_process.append(
+                {
+                    "page_number": page_idx,
+                    "original_filename": original_filename,
+                    "content": content,
+                    "saved_filename": saved_filename,
+                    "mime_type": mime_type,
+                    "width": width,
+                    "height": height,
+                    "file_hash": file_hash,
+                    "is_duplicate": is_duplicate,
+                }
+            )
             page_idx += 1
 
         # 2. Hàm lưu trữ cho một trang đơn lẻ
         def _upload_single_page(item: dict) -> ChapterPage:
-            if self.gdrive_client and gdrive_folder_id:
-                gfile = self.gdrive_client.upload_file(
-                    content=item["content"],
-                    filename=item["saved_filename"],
-                    mime_type=item["mime_type"],
-                    parent_folder_id=gdrive_folder_id,
-                )
-                file_path_str = f"gdrive:{gfile['id']}"
-            else:
-                assert target_dir is not None
-                file_dest = target_dir / item["saved_filename"]
-                with open(file_dest, "wb") as f:
-                    f.write(item["content"])
-                file_path_str = str(file_dest)
+            file_path_str = self.storage.save(
+                item["content"], item["saved_filename"], item["mime_type"], folder
+            )
 
             return ChapterPage(
                 chapter_id=chapter.id,
@@ -174,13 +170,21 @@ class ImageIngestService:
                 is_duplicate_hash=item["is_duplicate"],
             )
 
-        # 3. Đa luồng đẩy song song lên storage / Google Drive (tăng tốc gấp 5 - 8 lần)
+        # 3. Đa luồng đẩy song song lên Google Drive (tăng tốc gấp 5 - 8 lần).
+        # Một file lỗi -> xoá các file đã ghi thành công của lần này (không để file mồ côi).
         max_workers = min(8, max(1, len(items_to_process)))
-        if max_workers > 1:
-            with concurrent.futures.ThreadPoolExecutor(max_workers=max_workers) as executor:
-                new_pages = list(executor.map(_upload_single_page, items_to_process))
-        else:
-            new_pages = [_upload_single_page(item) for item in items_to_process]
+        new_pages: list[ChapterPage] = []
+        errors: list[BaseException] = []
+        with concurrent.futures.ThreadPoolExecutor(max_workers=max_workers) as executor:
+            futures = [executor.submit(_upload_single_page, item) for item in items_to_process]
+            for fut in futures:
+                try:
+                    new_pages.append(fut.result())
+                except Exception as exc:  # noqa: BLE001 - gom lỗi rồi báo 1 lần
+                    errors.append(exc)
+        if errors:
+            self.trash_files([p.file_path for p in new_pages], "upload_failed")
+            raise errors[0]
 
         # 4. Bảo đảm thứ tự trang luôn tăng dần từ 1 đến N
         new_pages.sort(key=lambda p: p.page_number)
@@ -216,7 +220,11 @@ class ImageIngestService:
 
                     raw_name = zip_info.filename
                     # Bỏ qua file rác hệ điều hành
-                    if raw_name.startswith("__MACOSX/") or "/." in raw_name or raw_name.startswith("."):
+                    if (
+                        raw_name.startswith("__MACOSX/")
+                        or "/." in raw_name
+                        or raw_name.startswith(".")
+                    ):
                         continue
 
                     ext = Path(raw_name).suffix.lower()
@@ -234,46 +242,34 @@ class ImageIngestService:
         if not valid_entries:
             raise ValueError("Không tìm thấy file ảnh hợp lệ (.jpg, .png, .webp) trong file ZIP")
 
-        return self.process_raw_images(
-            chapter, valid_entries, current_max_page, existing_hashes
-        )
+        return self.process_raw_images(chapter, valid_entries, current_max_page, existing_hashes)
 
-    def get_local_file_path(self, file_path: str) -> Path:
-        """Trả về đường dẫn file vật lý trên máy (tự động nạp cache từ Google Drive nếu cần)."""
-        if file_path.startswith("gdrive:"):
-            file_id = file_path.removeprefix("gdrive:")
-            if not self.gdrive_client:
-                raise ValueError("Chưa cấu hình Google Drive client")
-            cache_path = self.gdrive_client.cache_dir / f"{file_id}.bin"
-            if not cache_path.exists() or cache_path.stat().st_size == 0:
-                self.gdrive_client.download_file(file_id)
-            return cache_path
+    # ------------------------------------------------------------ đọc / xoá file
 
-        p = Path(file_path)
-        if not p.exists() or not p.is_file():
-            raise FileNotFoundError("Tệp ảnh vật lý không tồn tại trên máy chủ")
-        return p
+    def read_file(self, file_ref: str | None) -> bytes:
+        """Nội dung file. Mã không phải file trên Drive (đường dẫn đĩa cũ) -> FileMissingError."""
+        if not file_ref or not self.storage.owns(file_ref):
+            raise FileMissingError(f"Không có file trên storage: {file_ref}")
+        return self.storage.read(file_ref)
 
-    def delete_file(self, file_path: str) -> None:
-        """Xoá 1 file (trên Google Drive hoặc ổ cứng local)."""
-        if file_path.startswith("gdrive:"):
-            if self.gdrive_client:
-                file_id = file_path.removeprefix("gdrive:")
-                self.gdrive_client.delete_file(file_id)
-            return
-
+    def read_page(self, page: ChapterPage) -> bytes:
         try:
-            p = Path(file_path)
-            if p.exists() and p.is_file():
-                p.unlink()
-        except Exception:
-            pass
+            return self.read_file(page.file_path)
+        except FileMissingError as e:
+            raise NotFoundError(
+                "page_file_not_found", "Tệp ảnh trang không còn trên storage"
+            ) from e
 
-    def delete_chapter_storage(self, project_id: int, chapter_id: int) -> None:
-        """Xoá toàn bộ thư mục lưu trữ của chapter."""
-        try:
-            target_dir = self.base_dir / "projects" / str(project_id) / "chapters" / str(chapter_id)
-            if target_dir.exists() and target_dir.is_dir():
-                shutil.rmtree(target_dir)
-        except Exception:
-            pass
+    def trash_files(self, file_refs: list[str | None], reason: str = "deleted") -> int:
+        """Chuyển nhiều file vào `_trash` trên Drive (D074), bỏ qua lỗi. Batch xoá hẳn sau
+        TRASH_RETENTION_DAYS ngày. File không chuyển được (Drive lỗi) thành file mồ côi, batch dò
+        file mồ côi sẽ chuyển sau. Trả số file đã chuyển."""
+        moved = 0
+        for ref in dict.fromkeys(r for r in file_refs if r):
+            if not self.storage.owns(ref):
+                continue
+            try:
+                moved += bool(self.storage.trash(ref, reason))
+            except Exception as e:  # noqa: BLE001 - bỏ file không được không làm hỏng thao tác chính
+                logger.warning("Không chuyển được file %s vào _trash: %s", ref, e)
+        return moved

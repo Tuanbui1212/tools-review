@@ -12,7 +12,10 @@ dependencies = [
     "alembic>=1.14,<2",
     "psycopg[binary]>=3.2,<4",
     "celery>=5.4,<6",
-    "redis>=5.2,<6",
+    "redis>=6.1,<7",
+    # kombu (Celery) cần khi dùng Redis làm broker; không khai báo thì image Docker thiếu
+    # -> Main không gửi được task cho worker
+    "packaging>=24.0",
     "boto3>=1.35,<2",
     "argon2-cffi>=23.1,<26",
     "PyJWT>=2.10,<3",
@@ -22,6 +25,8 @@ dependencies = [
     "google-auth>=2.36,<3",
     "google-auth-oauthlib>=1.2,<2",
     "google-auth-httplib2>=0.2,<1",
+    # Code dùng chung với worker + batch (kho Drive, PipelineStore, D075): pip install -e ../shared
+    "crt-shared",
 ]
 
 [project.optional-dependencies]
@@ -44,6 +49,14 @@ target-version = "py312"
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP"]
+
+[tool.ruff.lint.flake8-bugbear]
+# Cách khai báo tham số chuẩn của FastAPI (File(...), Query(...), Depends(...))
+extend-immutable-calls = ["fastapi.File", "fastapi.Query", "fastapi.Depends", "fastapi.Body"]
+
+[tool.ruff.lint.per-file-ignores]
+# conftest phải đặt biến môi trường (STORAGE_BACKEND, LOG_DIR...) TRƯỚC khi import app
+"tests/conftest.py" = ["E402"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

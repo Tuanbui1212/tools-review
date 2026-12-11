@@ -10,9 +10,9 @@ class ProjectPolicy:
         if actor.id == project.owner_id or membership is not None:
             return True
         if actor.system_role == "root":
-            # Root thấy project của sub
+            # Root thấy project do sub mà chính Root này tạo tài khoản sở hữu
             owner = getattr(project, "owner", None)
-            if owner and owner.system_role == "sub":
+            if owner and owner.system_role == "sub" and owner.created_by == actor.id:
                 return True
         return False
 

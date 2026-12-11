@@ -2,6 +2,7 @@ from collections.abc import Sequence
 
 from sqlalchemy import delete, select
 
+from app.models.chapter import ChapterPage
 from app.models.chapter_panel import ChapterPanel
 from app.repositories.base import BaseRepository
 
@@ -17,7 +18,7 @@ class ChapterPanelRepository(BaseRepository[ChapterPanel]):
         stmt = (
             select(ChapterPanel)
             .where(ChapterPanel.chapter_id == chapter_id)
-            .order_by(ChapterPanel.panel_number.asc())
+            .order_by(ChapterPanel.panel_number.asc(), ChapterPanel.id.asc())
         )
         return self.db.scalars(stmt).all()
 
@@ -39,11 +40,24 @@ class ChapterPanelRepository(BaseRepository[ChapterPanel]):
         self.db.execute(stmt)
         self.db.commit()
 
-    def save_batch_panels(self, chapter_id: int, panels: list[ChapterPanel]) -> list[ChapterPanel]:
-        """Xoá toàn bộ panel cũ của chapter (kể cả thủ công) và lưu bộ mới từ AI."""
-        self.db.execute(delete(ChapterPanel).where(ChapterPanel.chapter_id == chapter_id))
+    def save_batch_panels(
+        self,
+        chapter_id: int,
+        panels: list[ChapterPanel],
+        preserve_page_ids: list[int] | None = None,
+    ) -> list[ChapterPanel]:
+        """Thay panel của chapter bằng bộ mới từ AI.
+
+        preserve_page_ids: trang KHÔNG đụng tới (trang cắt lỗi / không nằm trong lần cắt lại này)
+        -> giữ nguyên panel và lời thoại cũ của các trang đó.
+        """
+        stmt = delete(ChapterPanel).where(ChapterPanel.chapter_id == chapter_id)
+        if preserve_page_ids:
+            stmt = stmt.where(ChapterPanel.chapter_page_id.not_in(preserve_page_ids))
+        self.db.execute(stmt)
         for p in panels:
             self.db.add(p)
+        self.renumber_chapter(chapter_id)
         self.db.commit()
         return list(self.list_by_chapter(chapter_id))
 
@@ -63,37 +77,46 @@ class ChapterPanelRepository(BaseRepository[ChapterPanel]):
             self.db.add(p)
         self.db.flush()
 
-        # 3. Đánh số lại panel_number xuyên suốt toàn bộ chapter theo thứ tự page và index_in_page
-        all_panels = list(self.list_by_chapter(chapter_id))
-        # Sắp xếp theo: page_id (hoặc trang) và panel_index_in_page
-        for idx, panel in enumerate(all_panels, start=1):
-            panel.panel_number = idx
-            self.db.add(panel)
+        # 3. Đánh số lại panel_number xuyên suốt chapter theo thứ tự trang và vị trí trong trang
+        self.renumber_chapter(chapter_id)
         self.db.commit()
 
         return self.list_by_page(page_id)
 
+    def renumber_chapter(self, chapter_id: int) -> None:
+        """Đánh lại panel_number = 1..N theo (số trang, vị trí trong trang). Không commit."""
+        self.db.flush()
+        stmt = (
+            select(ChapterPanel)
+            .join(ChapterPage, ChapterPanel.chapter_page_id == ChapterPage.id)
+            .where(ChapterPanel.chapter_id == chapter_id)
+            .order_by(
+                ChapterPage.page_number.asc(),
+                ChapterPanel.panel_index_in_page.asc(),
+                ChapterPanel.id.asc(),
+            )
+        )
+        for idx, panel in enumerate(self.db.scalars(stmt).all(), start=1):
+            panel.panel_number = idx
+
     def reorder_panels(self, chapter_id: int, panel_ids: list[int]) -> Sequence[ChapterPanel]:
-        """Đánh lại số thứ tự panel_number theo mảng panel_ids do user chỉ định."""
+        """Đổi thứ tự đọc theo mảng panel_ids do người dùng kéo thả.
+
+        Thứ tự được lưu vào panel_index_in_page (thứ tự trong từng trang), rồi panel_number
+        được đánh lại theo (số trang, panel_index_in_page) giống mọi chỗ khác. Nhờ vậy thứ tự
+        người dùng chọn KHÔNG bị mất khi sau đó sửa / xoá / sắp lại trang (renumber_chapter).
+        Panel không thể "nhảy" sang trước trang khác: thứ tự giữa các trang luôn theo số trang.
+        """
         current_panels = {p.id: p for p in self.list_by_chapter(chapter_id)}
-        if set(panel_ids) != set(current_panels.keys()):
+        if len(panel_ids) != len(set(panel_ids)) or set(panel_ids) != set(current_panels):
             raise ValueError("Danh sách panel_ids không khớp với danh sách panel của chapter")
 
-        # Đổi tạm thời sang số lớn để tránh đụng độ
-        for p in current_panels.values():
-            p.panel_number = 1_000_000 + p.id
-            self.db.add(p)
-        self.db.flush()
-
-        # Gán lại chuẩn từ 1 đến N và cập nhật panel_index_in_page theo thứ tự mới
         page_index_map: dict[int, int] = {}
-        for idx, pid in enumerate(panel_ids, start=1):
+        for pid in panel_ids:
             p = current_panels[pid]
-            p.panel_number = idx
             page_index_map[p.chapter_page_id] = page_index_map.get(p.chapter_page_id, 0) + 1
             p.panel_index_in_page = page_index_map[p.chapter_page_id]
-            self.db.add(p)
 
+        self.renumber_chapter(chapter_id)
         self.db.commit()
         return self.list_by_chapter(chapter_id)
-

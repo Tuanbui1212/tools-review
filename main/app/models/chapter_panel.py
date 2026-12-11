@@ -1,15 +1,15 @@
 from sqlalchemy import (
+    JSON,
     BigInteger,
     Boolean,
     CheckConstraint,
     ForeignKey,
     Index,
     Integer,
-    JSON,
     String,
     Text,
 )
-from sqlalchemy.orm import Mapped, mapped_column, relationship
+from sqlalchemy.orm import Mapped, backref, mapped_column, relationship
 
 from app.db.base import Base, IdMixin, TimestampMixin
 
@@ -57,7 +57,11 @@ class ChapterPanel(IdMixin, TimestampMixin, Base):
         nullable=False,
     )
     polygon_points: Mapped[list[list[int]] | None] = mapped_column(JSON, nullable=True)
+    # Kết quả OCR lời thoại (M06) lần gần nhất của khung: None (chưa đọc) | "ok" | "error"
+    ocr_status: Mapped[str | None] = mapped_column(String(16))
+    ocr_error: Mapped[str | None] = mapped_column(Text)
 
-    chapter = relationship("Chapter", backref="panels")
-    page = relationship("ChapterPage", backref="panels")
-
+    # passive_deletes: để PostgreSQL tự xoá dây chuyền (ON DELETE CASCADE). Không có cờ này,
+    # SQLAlchemy gán khoá ngoại = NULL cho bản ghi con khi xoá cha -> lỗi NOT NULL (500).
+    chapter = relationship("Chapter", backref=backref("panels", passive_deletes=True))
+    page = relationship("ChapterPage", backref=backref("panels", passive_deletes=True))

@@ -1,12 +1,17 @@
-import os
+import logging
+import uuid
 from collections.abc import Sequence
 
-from PIL import Image, ImageDraw
+from crt_shared.panel_image import crop_panel, open_image
+from crt_shared.pipeline_store import PipelineStore
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.core.errors import ForbiddenError, NotFoundError
-from app.models.chapter import Chapter, ChapterPage
+from app.core.errors import BadRequestError, NotFoundError
+from app.integrations.queues import PANEL_FAST_QUEUE, PANEL_QUEUE
+from app.models.chapter import Chapter
 from app.models.chapter_panel import ChapterPanel
+from app.models.panel_dialogue import PanelDialogue
 from app.models.pipeline_task import PipelineTask
 from app.models.project import Project
 from app.models.user import User
@@ -15,9 +20,12 @@ from app.repositories.chapter_panel_repository import ChapterPanelRepository
 from app.repositories.chapter_repository import ChapterRepository
 from app.repositories.project_member_repository import ProjectMemberRepository
 from app.repositories.project_repository import ProjectRepository
-from app.schemas.chapter_panel import ChapterPanelCreate, PagePanelsUpdate
+from app.schemas.chapter_panel import ChapterPanelCreate, ItemStatus, PagePanelsUpdate
 from app.services.image_ingest_service import ImageIngestService
 from app.services.pipeline_task_service import PipelineTaskService
+from app.services.project_access import ProjectAccess, lock_idle_chapter
+
+logger = logging.getLogger(__name__)
 
 
 class ChapterPanelService:
@@ -41,60 +49,58 @@ class ChapterPanelService:
         self.task_service = task_service
         self.ingest_service = ingest_service or ImageIngestService()
 
+    def _run_sync(self, actor: User, name: str, *, queue: str, kwargs: dict, timeout: float):
+        """Gửi task cho worker rồi chờ; có bản ghi pipeline_tasks (mode=sync) + lịch sử (D072)."""
+        return PipelineTaskService(self.db).run_tracked_sync(
+            name,
+            queue=queue,
+            kwargs=kwargs,
+            timeout=timeout,
+            project_id=kwargs["project_id"],
+            chapter_id=kwargs.get("chapter_id"),
+            actor=actor,
+        )
+
     def _ensure_chapter_view_access(self, actor: User, chapter_id: int) -> tuple[Chapter, Project]:
-        chapter = self.chapter_repo.get(chapter_id)
-        if not chapter or chapter.deleted_at is not None:
-            raise NotFoundError("chapter_not_found", "Không tìm thấy chapter")
-
-        project = self.project_repo.get(chapter.project_id)
-        if not project or project.deleted_at is not None:
-            raise NotFoundError("project_not_found", "Không tìm thấy project")
-
-        if actor.system_role in ("admin", "root"):
-            return chapter, project
-
-        member = self.member_repo.get_membership(project.id, actor.id)
-        if not member:
-            raise ForbiddenError("forbidden", "Bạn không có quyền truy cập chapter này")
-
-        return chapter, project
+        return ProjectAccess(self.db).chapter_for_view(actor, chapter_id)
 
     def _ensure_chapter_edit_access(self, actor: User, chapter_id: int) -> tuple[Chapter, Project]:
-        chapter, project = self._ensure_chapter_view_access(actor, chapter_id)
-        if actor.system_role in ("admin", "root"):
-            return chapter, project
+        return ProjectAccess(self.db).chapter_for_edit(actor, chapter_id)
 
-        member = self.member_repo.get_membership(project.id, actor.id)
-        if not member or member.role not in ("owner", "member"):
-            raise ForbiddenError("forbidden", "Bạn không có quyền chỉnh sửa chapter này")
-
-        return chapter, project
-
-    def trigger_extract_panels(self, actor: User, chapter_id: int) -> PipelineTask:
+    def trigger_extract_panels(
+        self, actor: User, chapter_id: int, page_ids: list[int] | None = None
+    ) -> PipelineTask:
         chapter, project = self._ensure_chapter_edit_access(actor, chapter_id)
 
         pages = self.page_repo.list_by_chapter(chapter.id)
         if not pages:
             raise NotFoundError("no_pages", "Chapter chưa có trang ảnh nào để cắt khung")
+        if page_ids:
+            if not set(page_ids) <= {p.id for p in pages}:
+                raise BadRequestError("invalid_page_ids", "Có trang không thuộc chapter này")
+            pages = [p for p in pages if p.id in set(page_ids)]
 
-        # Cập nhật trạng thái chapter -> processing
+        # Khoá chapter + chặn chạy chồng (đang cắt khung / đang OCR) -> 409 chapter_busy
+        lock_idle_chapter(self.db, chapter)
+
+        # Cập nhật trạng thái chapter -> processing (commit cùng bản ghi task bên dưới)
         chapter.status = "processing"
         self.db.add(chapter)
-        self.db.commit()
 
-        # Tạo và điều phối Task Celery sang ai_queue
+        # Tạo và điều phối Task Celery sang worker-panel
         payload = {
             "chapter_id": chapter.id,
             "project_id": project.id,
             "reading_direction": project.reading_direction or "rtl",
             "total_pages": len(pages),
+            "page_ids": page_ids or None,
         }
         task = self.task_service.create_and_dispatch_task(
             "ai.extract_panels",
             project_id=project.id,
             chapter_id=chapter.id,
             task_type="ai.extract_panels",
-            queue_name="ai_queue",
+            queue_name=PANEL_QUEUE,
             payload=payload,
             actor=actor,
         )
@@ -121,102 +127,139 @@ class ChapterPanelService:
         if not page:
             raise NotFoundError("page_not_found", "Không tìm thấy trang")
         chapter, _ = self._ensure_chapter_edit_access(actor, page.chapter_id)
+        lock_idle_chapter(self.db, chapter)
+        # Tên file riêng cho mỗi lần lưu: không ghi đè ảnh panel đang dùng
+        save_tag = uuid.uuid4().hex[:8]
 
-        # Thư mục lưu panels đã cắt
-        panels_dir = os.path.join(
-            str(self.ingest_service.base_dir),
-            "projects",
-            str(chapter.project_id),
-            "chapters",
-            str(chapter.id),
-            "panels",
-        )
-        os.makedirs(panels_dir, exist_ok=True)
-
-        page_file_path = self.ingest_service.get_local_file_path(page.file_path)
-
-        new_panels: list[ChapterPanel] = []
+        entries: list[tuple[int | None, dict]] = []
+        uploaded: list[str] = []
         try:
-            with Image.open(page_file_path) as full_img:
-                img_w, img_h = full_img.size
-                for idx, item in enumerate(data.panels, start=1):
-                    poly = item.polygon_points
-                    if poly and len(poly) >= 3:
-                        min_x = max(0, min(p[0] for p in poly))
-                        min_y = max(0, min(p[1] for p in poly))
-                        max_x = min(img_w, max(p[0] for p in poly))
-                        max_y = min(img_h, max(p[1] for p in poly))
-                        bw = max(1, max_x - min_x)
-                        bh = max(1, max_y - min_y)
-
-                        x1, y1, x2, y2 = min_x, min_y, max_x, max_y
-                        crop_box = full_img.crop((x1, y1, x2, y2)).convert("RGBA")
-
-                        # Tạo mask nhị phân cho đa giác
-                        mask = Image.new("L", (bw, bh), 0)
-                        local_poly = [(int(p[0] - x1), int(p[1] - y1)) for p in poly]
-                        ImageDraw.Draw(mask).polygon(local_poly, fill=255)
-
-                        # Nền trong suốt với phần trong đa giác
-                        final_crop = Image.new("RGBA", (bw, bh), (255, 255, 255, 0))
-                        final_crop.paste(crop_box, (0, 0), mask=mask)
-
-                        panel_filename = f"p{page.page_number:03d}_panel_{idx}.png"
-                        panel_dest = os.path.join(panels_dir, panel_filename)
-                        final_crop.save(panel_dest, "PNG")
-
-                        item_bbox_x, item_bbox_y = x1, y1
-                        item_bbox_w, item_bbox_h = bw, bh
-                    else:
-                        poly = None
-                        x1 = max(0, min(img_w - 1, item.bbox_x))
-                        y1 = max(0, min(img_h - 1, item.bbox_y))
-                        x2 = max(x1 + 1, min(img_w, x1 + item.bbox_width))
-                        y2 = max(y1 + 1, min(img_h, y1 + item.bbox_height))
-
-                        crop_img = full_img.crop((x1, y1, x2, y2))
-                        panel_filename = f"p{page.page_number:03d}_panel_{idx}.jpg"
-                        panel_dest = os.path.join(panels_dir, panel_filename)
-                        crop_img.convert("RGB").save(panel_dest, "JPEG", quality=95)
-
-                        item_bbox_x, item_bbox_y = item.bbox_x, item.bbox_y
-                        item_bbox_w, item_bbox_h = item.bbox_width, item.bbox_height
-
-                    new_panels.append(
-                        ChapterPanel(
-                            chapter_id=chapter.id,
-                            chapter_page_id=page.id,
-                            panel_number=1,
-                            panel_index_in_page=item.panel_index_in_page,
-                            bbox_x=item_bbox_x,
-                            bbox_y=item_bbox_y,
-                            bbox_width=item_bbox_w,
-                            bbox_height=item_bbox_h,
-                            is_full_page=item.is_full_page,
-                            image_path=str(panel_dest),
-                            source="manual",
-                            polygon_points=poly,
-                        )
-                    )
-        except Exception:
-            for item in data.panels:
-                new_panels.append(
-                    ChapterPanel(
-                        chapter_id=chapter.id,
-                        chapter_page_id=page.id,
-                        panel_number=1,
-                        panel_index_in_page=item.panel_index_in_page,
-                        bbox_x=item.bbox_x,
-                        bbox_y=item.bbox_y,
-                        bbox_width=item.bbox_width,
-                        bbox_height=item.bbox_height,
-                        is_full_page=item.is_full_page,
-                        source="manual",
-                        polygon_points=item.polygon_points,
+            # Nằm trong try: ảnh trang mất / Drive lỗi vẫn lưu được toạ độ (không 500)
+            full_img = open_image(self.ingest_service.read_file(page.file_path))
+            crops = [
+                crop_panel(
+                    full_img,
+                    bbox_x=item.bbox_x,
+                    bbox_y=item.bbox_y,
+                    bbox_width=item.bbox_width,
+                    bbox_height=item.bbox_height,
+                    polygon=item.polygon_points,
+                )
+                for item in data.panels
+            ]
+            uploaded = self.ingest_service.save_panel_images(
+                chapter,
+                [
+                    (f"p{page.page_number:03d}_m{save_tag}_{idx}{c.ext}", c.content, c.mime_type)
+                    for idx, c in enumerate(crops, start=1)
+                ],
+            )
+            for item, crop, ref in zip(data.panels, crops, uploaded, strict=True):
+                entries.append(
+                    (
+                        item.id,
+                        {
+                            "panel_index_in_page": item.panel_index_in_page,
+                            "bbox_x": crop.bbox_x,
+                            "bbox_y": crop.bbox_y,
+                            "bbox_width": crop.bbox_width,
+                            "bbox_height": crop.bbox_height,
+                            "is_full_page": item.is_full_page,
+                            "image_path": ref,
+                            "source": "manual",
+                            "polygon_points": crop.polygon,
+                        },
                     )
                 )
+        except Exception as exc:
+            # Không đọc được ảnh trang / không lưu được lên Drive: vẫn lưu toạ độ, bỏ ảnh panel
+            # cũ (đã lệch toạ độ); ảnh được cắt lại theo toạ độ mới khi có người xem.
+            logger.warning("Lưu tay panel trang %s: không tạo được ảnh panel: %s", page.id, exc)
+            self.ingest_service.trash_files(list(uploaded), "save_failed")
+            entries = [
+                (
+                    item.id,
+                    {
+                        "panel_index_in_page": item.panel_index_in_page,
+                        "bbox_x": item.bbox_x,
+                        "bbox_y": item.bbox_y,
+                        "bbox_width": item.bbox_width,
+                        "bbox_height": item.bbox_height,
+                        "is_full_page": item.is_full_page,
+                        "image_path": None,
+                        "source": "manual",
+                        "polygon_points": item.polygon_points,
+                    },
+                )
+                for item in data.panels
+            ]
 
-        return self.panel_repo.replace_page_panels(chapter.id, page.id, new_panels)
+        return self._sync_page_panels(chapter.id, page.id, entries)
+
+    def _sync_page_panels(
+        self, chapter_id: int, page_id: int, entries: list[tuple[int | None, dict]]
+    ) -> Sequence[ChapterPanel]:
+        """Lưu panel của 1 trang mà KHÔNG làm mất lời thoại (M06) của panel còn giữ lại.
+
+        - Panel có id cũ: cập nhật tại chỗ; lời thoại được dời toạ độ theo độ lệch góc panel
+          (vẫn đúng vị trí trên trang), câu nào rơi ra ngoài panel mới thì bỏ.
+        - Panel cũ không còn trong danh sách: xoá (lời thoại của nó bị xoá theo).
+        - Panel không có id: tạo mới.
+        """
+        existing = {p.id: p for p in self.panel_repo.list_by_page(page_id)}
+        kept_ids = {pid for pid, _ in entries if pid in existing}
+        old_files = [p.image_path for p in existing.values()]
+
+        for pid, panel in existing.items():
+            if pid not in kept_ids:
+                self.db.delete(panel)
+        self.db.flush()
+
+        for pid, fields in entries:
+            panel = existing.get(pid) if pid is not None else None
+            if panel is None:
+                self.db.add(
+                    ChapterPanel(
+                        chapter_id=chapter_id, chapter_page_id=page_id, panel_number=1, **fields
+                    )
+                )
+                continue
+            dx = panel.bbox_x - fields["bbox_x"]
+            dy = panel.bbox_y - fields["bbox_y"]
+            for field, value in fields.items():
+                # image_path=None: ảnh cũ không còn khớp toạ độ mới -> bỏ, cắt lại khi cần
+                setattr(panel, field, value)
+            self._shift_panel_dialogues(panel, dx, dy)
+
+        self.panel_repo.renumber_chapter(chapter_id)
+        self.db.commit()
+        self._delete_unused_files(old_files, [f["image_path"] for _, f in entries])
+        return self.panel_repo.list_by_page(page_id)
+
+    def _delete_unused_files(
+        self, old_files: list[str | None], new_files: list[str | None]
+    ) -> None:
+        """Bỏ ảnh panel cũ không còn panel nào dùng vào _trash (sau khi đã commit DB)."""
+        keep = {f for f in new_files if f}
+        self.ingest_service.trash_files(
+            [f for f in old_files if f and f not in keep], "panel_replaced"
+        )
+
+    def _shift_panel_dialogues(self, panel: ChapterPanel, dx: int, dy: int) -> None:
+        """Dời bbox lời thoại (toạ độ tương đối theo ảnh panel) khi góc panel thay đổi."""
+        dialogues = self.db.scalars(
+            select(PanelDialogue).where(PanelDialogue.chapter_panel_id == panel.id)
+        ).all()
+        for d in dialogues:
+            new_x, new_y = d.bbox_x + dx, d.bbox_y + dy
+            cx, cy = new_x + d.bbox_width / 2, new_y + d.bbox_height / 2
+            if not (0 <= cx < panel.bbox_width and 0 <= cy < panel.bbox_height):
+                self.db.delete(d)
+                continue
+            d.bbox_x = max(0, new_x)
+            d.bbox_y = max(0, new_y)
+            d.bbox_width = max(1, min(d.bbox_width, panel.bbox_width - d.bbox_x))
+            d.bbox_height = max(1, min(d.bbox_height, panel.bbox_height - d.bbox_y))
 
     def reorder_panels(
         self,
@@ -224,17 +267,40 @@ class ChapterPanelService:
         chapter_id: int,
         panel_ids: list[int],
     ) -> Sequence[ChapterPanel]:
-        self._ensure_chapter_edit_access(actor, chapter_id)
-        return self.panel_repo.reorder_panels(chapter_id, panel_ids)
+        chapter, _ = self._ensure_chapter_edit_access(actor, chapter_id)
+        lock_idle_chapter(self.db, chapter)
+        try:
+            return self.panel_repo.reorder_panels(chapter_id, panel_ids)
+        except ValueError as e:
+            raise BadRequestError("invalid_panel_ids", str(e)) from e
 
-    def get_panel_file_path(self, actor: User, chapter_id: int, panel_id: int) -> str:
-        self._ensure_chapter_view_access(actor, chapter_id)
+    def delete_panel(self, actor: User, chapter_id: int, panel_id: int) -> None:
+        """Xóa một khung tranh thừa trong chapter."""
+        chapter, _ = self._ensure_chapter_edit_access(actor, chapter_id)
+        lock_idle_chapter(self.db, chapter)
         panel = self.panel_repo.get_by_id(panel_id)
-        if not panel or panel.chapter_id != chapter_id or not panel.image_path:
-            raise NotFoundError("panel_file_not_found", "Không tìm thấy file ảnh của panel")
-        if not os.path.exists(panel.image_path):
-            raise NotFoundError("file_not_found", "File ảnh panel không tồn tại trên đĩa")
-        return panel.image_path
+        if not panel or panel.chapter_id != chapter_id:
+            raise NotFoundError("panel_not_found", "Không tìm thấy khung tranh")
+
+        image_path = panel.image_path
+        self.panel_repo.delete(panel)
+        self.panel_repo.renumber_chapter(chapter_id)
+        self.db.commit()
+        self.ingest_service.trash_files([image_path], "panel_deleted")
+
+    def get_panel_image(
+        self, actor: User | None, chapter_id: int, panel_id: int
+    ) -> tuple[bytes, str]:
+        """Ảnh panel (bytes, mime). actor=None: đã được phép nhờ URL có chữ ký / API nội bộ.
+
+        Panel chưa có ảnh hoặc ảnh không còn trên Drive: cắt lại từ ảnh trang (trong RAM),
+        lưu lên Drive rồi trả về (logic chung với worker: PipelineStore.read_panel_file).
+        """
+        if actor is not None:
+            self._ensure_chapter_view_access(actor, chapter_id)
+        result = self._store().read_panel_file(chapter_id, panel_id, require_active=False)
+        self.db.expire_all()
+        return result
 
     # --- Internal Methods cho Worker AI ---
 
@@ -242,87 +308,71 @@ class ChapterPanelService:
         self,
         chapter_id: int,
         panels_data: list[ChapterPanelCreate],
-    ) -> list[ChapterPanel]:
-        """Worker gọi để ghi đè danh sách panel đã cắt vào DB và cập nhật status chapter."""
-        chapter = self.chapter_repo.get(chapter_id)
-        if not chapter:
-            raise NotFoundError("chapter_not_found", "Không tìm thấy chapter")
-
-        panels = [
-            ChapterPanel(
-                chapter_id=chapter_id,
-                chapter_page_id=item.chapter_page_id,
-                panel_number=item.panel_number,
-                panel_index_in_page=item.panel_index_in_page,
-                bbox_x=item.bbox_x,
-                bbox_y=item.bbox_y,
-                bbox_width=item.bbox_width,
-                bbox_height=item.bbox_height,
-                image_path=getattr(item, "image_path", None),
-                google_drive_file_id=item.google_drive_file_id,
-                is_full_page=item.is_full_page,
-                source="manual",
-            )
-            for item in panels_data
-        ]
-
-        result = self.panel_repo.save_batch_panels(chapter_id, panels)
-        # Chuyển trạng thái chapter về ready sau khi cắt xong
-        chapter.status = "ready"
-        self.db.add(chapter)
-        self.db.commit()
-        return result
+        preserve_page_ids: list[int] | None = None,
+    ) -> Sequence[ChapterPanel]:
+        """API nội bộ (cũ): cùng logic worker dùng trực tiếp (crt_shared.PipelineStore, D075)."""
+        self._store().save_panels_batch(
+            chapter_id, [p.model_dump() for p in panels_data], preserve_page_ids
+        )
+        self.db.expire_all()
+        return self.panel_repo.list_by_chapter(chapter_id)
 
     def extract_single_page_panels(
         self, actor: User, chapter_id: int, page_id: int
     ) -> Sequence[ChapterPanel]:
         """Tự động cắt lại chỉ riêng 1 trang bằng Worker AI (đồng bộ trong ~0.3s)."""
-        self._ensure_chapter_edit_access(actor, chapter_id)
-        chapter = self.chapter_repo.get(chapter_id)
+        chapter, project = self._ensure_chapter_edit_access(actor, chapter_id)
         page = self.page_repo.get_by_id(page_id)
         if not page or page.chapter_id != chapter_id:
             raise NotFoundError("page_not_found", "Không tìm thấy trang ảnh")
+        # Kiểm tra chapter rảnh rồi nhả khoá NGAY: worker cần ghi panel vào chapter này
+        # trong lúc Main đang chờ (giữ khoá sẽ tự chặn chính worker).
+        lock_idle_chapter(self.db, chapter)
+        self.db.commit()
 
-        from app.integrations.task_queue import send_task
-        from fastapi import HTTPException, status
-
-        async_res = send_task(
+        self._run_sync(
+            actor,
             "ai.extract_single_page",
-            queue="ai_queue",
+            queue=PANEL_FAST_QUEUE,
             kwargs={
                 "project_id": chapter.project_id,
                 "chapter_id": chapter_id,
                 "page_id": page_id,
+                "reading_direction": project.reading_direction or "rtl",
             },
+            timeout=60.0,
         )
-        try:
-            async_res.get(timeout=15.0)
-        except Exception as e:
-            raise HTTPException(
-                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail=f"Lỗi khi worker cắt trang: {e}",
-            )
-
         return self.panel_repo.list_by_page(page_id)
+
+    def set_page_statuses(self, chapter_id: int, items: list[ItemStatus]) -> None:
+        """Kết quả cắt khung từng trang (ok / error kèm lý do)."""
+        self._store().set_page_statuses(chapter_id, [i.model_dump() for i in items])
+        self.db.expire_all()
 
     def save_single_page_panels_internal(
         self, chapter_id: int, page_id: int, data: PagePanelsUpdate
     ) -> Sequence[ChapterPanel]:
-        """Worker gọi cập nhật các panel của 1 trang cụ thể."""
-        new_panels = [
-            ChapterPanel(
-                chapter_id=chapter_id,
-                chapter_page_id=page_id,
-                panel_number=item.panel_index_in_page,
-                panel_index_in_page=item.panel_index_in_page,
-                bbox_x=item.bbox_x,
-                bbox_y=item.bbox_y,
-                bbox_width=item.bbox_width,
-                bbox_height=item.bbox_height,
-                image_path=getattr(item, "image_path", None),
-                is_full_page=item.is_full_page,
-                source="ai",
-            )
-            for item in data.panels
-        ]
-        return self.panel_repo.replace_page_panels(chapter_id, page_id, new_panels)
+        """API nội bộ (cũ): cùng logic worker dùng trực tiếp (PipelineStore)."""
+        self._store().save_single_page_panels(
+            chapter_id, page_id, [p.model_dump() for p in data.panels]
+        )
+        self.db.expire_all()
+        return self.panel_repo.list_by_page(page_id)
+
+    # --- Ảnh panel do worker cắt: worker gửi bytes, Main lưu lên Drive (D073) ---
+
+    def _store(self) -> PipelineStore:
+        """Dữ liệu pipeline dùng chung với worker (D075)."""
+        return PipelineStore(self.db, self.ingest_service.storage)
+
+    def upload_panel_images_internal(
+        self, chapter_id: int, page_id: int, files: list[tuple[str, bytes]]
+    ) -> list[str]:
+        """API nội bộ (cũ): lưu ảnh panel lên Drive, trả mã file theo thứ tự."""
+        refs = self._store().save_panel_images(chapter_id, page_id, files)
+        self.db.expire_all()
+        return refs
+
+    def discard_files_internal(self, chapter_id: int, refs: list[str]) -> int:
+        """Bỏ ảnh đã lưu nhưng không dùng vào _trash; ảnh đang dùng giữ nguyên."""
+        return self._store().discard_files(chapter_id, refs)

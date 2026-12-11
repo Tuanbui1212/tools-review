@@ -1,8 +1,8 @@
 import io
 import zipfile
-from PIL import Image
 
 from conftest import auth
+from PIL import Image
 
 
 def _create_sample_image(width: int = 100, height: int = 150, color: str = "red") -> bytes:
@@ -156,7 +156,9 @@ def test_upload_images_natural_sort_and_duplicates(client, make_user, login) -> 
         ("files", ("1_dup.jpg", io.BytesIO(img1_duplicate), "image/jpeg")),
     ]
 
-    up_res = client.post(f"/api/v1/chapters/{chapter_id}/upload-images", files=files, headers=uploader)
+    up_res = client.post(
+        f"/api/v1/chapters/{chapter_id}/upload-images", files=files, headers=uploader
+    )
     assert up_res.status_code == 200, up_res.text
     pages = up_res.json()
     assert len(pages) == 4
@@ -228,7 +230,9 @@ def test_reorder_and_delete_pages(client, make_user, login) -> None:
         ("files", ("p2.jpg", io.BytesIO(img), "image/jpeg")),
         ("files", ("p3.jpg", io.BytesIO(img), "image/jpeg")),
     ]
-    pages = client.post(f"/api/v1/chapters/{chapter_id}/upload-images", files=files, headers=user).json()
+    pages = client.post(
+        f"/api/v1/chapters/{chapter_id}/upload-images", files=files, headers=user
+    ).json()
     p1_id, p2_id, p3_id = pages[0]["id"], pages[1]["id"], pages[2]["id"]
 
     # Đổi thứ tự: P3 lên đầu, rồi đến P1, P2
@@ -307,5 +311,3 @@ def test_update_chapter_number_and_conflict(client, make_user, login) -> None:
     )
     assert conflict_res.status_code == 409
     assert "đã tồn tại" in conflict_res.json()["error"]["message"]
-
-

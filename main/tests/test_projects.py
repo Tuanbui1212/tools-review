@@ -28,46 +28,51 @@ def test_create_project(client, make_user, login) -> None:
     assert data["members_count"] == 1
 
 
-def test_list_visibility(client, make_user, login) -> None:
+def test_list_visibility(client, db_session, make_user, login) -> None:
     make_user("admin1", "admin")
-    make_user("root1", "root")
-    make_user("root2", "root")
-    make_user("sub1", "sub")
-    make_user("sub2", "sub")
+    r1 = make_user("root1", "root")
+    r2 = make_user("root2", "root")
+    s1 = make_user("sub1", "sub")
+    s2 = make_user("sub2", "sub")
+    make_user("sub3", "sub")
+    # sub1 do root1 tạo, sub2 do root2 tạo (D060)
+    s1.created_by = r1.id
+    s2.created_by = r2.id
+    db_session.commit()
 
     admin = auth(login("admin1"))
     root1 = auth(login("root1"))
     root2 = auth(login("root2"))
     sub1 = auth(login("sub1"))
     sub2 = auth(login("sub2"))
+    sub3 = auth(login("sub3"))
 
-    # root1 creates P1
     client.post("/api/v1/projects", json=_project_data("P_Root1"), headers=root1)
-    # sub1 creates P2
     client.post("/api/v1/projects", json=_project_data("P_Sub1"), headers=sub1)
-    # root2 creates P3
     client.post("/api/v1/projects", json=_project_data("P_Root2"), headers=root2)
+    client.post("/api/v1/projects", json=_project_data("P_Sub2"), headers=sub2)
 
-    # Admin sees all 3
+    # Admin thấy tất cả
     admin_list = client.get("/api/v1/projects", headers=admin).json()
-    admin_names = {p["name"] for p in admin_list["items"]}
-    assert admin_names == {"P_Root1", "P_Sub1", "P_Root2"}
-    assert admin_list["stats"]["total"] == 3
+    assert {p["name"] for p in admin_list["items"]} == {"P_Root1", "P_Sub1", "P_Root2", "P_Sub2"}
+    assert admin_list["stats"]["total"] == 4
 
-    # Root1 sees P_Root1 (owned) and P_Sub1 (owner is sub), but NOT P_Root2 (root2 owned)
+    # Root1 thấy dự án của mình + của sub do root1 tạo; không thấy dự án của root2 / sub của root2
     root1_list = client.get("/api/v1/projects", headers=root1).json()
-    root1_names = {p["name"] for p in root1_list["items"]}
-    assert root1_names == {"P_Root1", "P_Sub1"}
+    assert {p["name"] for p in root1_list["items"]} == {"P_Root1", "P_Sub1"}
     assert root1_list["stats"]["total"] == 2
+    p_sub2 = next(p for p in admin_list["items"] if p["name"] == "P_Sub2")
+    assert client.get(f"/api/v1/projects/{p_sub2['id']}", headers=root1).status_code == 404
 
-    # Sub1 sees only P_Sub1
+    root2_list = client.get("/api/v1/projects", headers=root2).json()
+    assert {p["name"] for p in root2_list["items"]} == {"P_Root2", "P_Sub2"}
+
+    # Sub chỉ thấy dự án mình tham gia
     sub1_list = client.get("/api/v1/projects", headers=sub1).json()
     assert {p["name"] for p in sub1_list["items"]} == {"P_Sub1"}
-
-    # Sub2 has not created any project -> empty
-    sub2_list = client.get("/api/v1/projects", headers=sub2).json()
-    assert len(sub2_list["items"]) == 0
-    assert sub2_list["stats"]["total"] == 0
+    sub3_list = client.get("/api/v1/projects", headers=sub3).json()
+    assert len(sub3_list["items"]) == 0
+    assert sub3_list["stats"]["total"] == 0
 
 
 def test_get_and_update_project(client, make_user, login) -> None:
@@ -223,4 +228,3 @@ def test_list_candidate_users(client, make_user, login) -> None:
     assert len(q_data["items"]) == 1
     assert q_data["items"][0]["username"] == "cand2"
     assert q_data["has_more"] is False
-

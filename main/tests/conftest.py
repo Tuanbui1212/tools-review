@@ -5,11 +5,13 @@ Test cần DB chạy trên PostgreSQL thật, database riêng `crt_test` (tự t
 """
 
 import os
+import tempfile
 from collections.abc import Callable, Iterator
 from pathlib import Path
 
-# Đảm bảo pytest luôn dùng local storage để chạy nhanh và không gọi mạng Google Drive
-os.environ["STORAGE_BACKEND"] = "local"
+# Test lưu file ảnh trong RAM (MemoryStorage): không gọi Google Drive, không ghi xuống đĩa (D073)
+os.environ["STORAGE_BACKEND"] = "memory"
+os.environ["LOG_DIR"] = tempfile.mkdtemp(prefix="crt-test-logs-")
 
 import pytest
 from alembic.config import Config
@@ -136,3 +138,22 @@ def login(client: TestClient) -> Callable[..., dict]:
 
 def auth(tokens: dict) -> dict[str, str]:
     return {"Authorization": f"Bearer {tokens['access_token']}"}
+
+
+# Header Worker dùng khi gọi API /api/v1/internal/*
+INTERNAL_HEADERS = {"X-Internal-Token": get_settings().internal_api_token}
+
+
+@pytest.fixture(autouse=True)
+def _no_real_task_dispatch(monkeypatch: pytest.MonkeyPatch) -> list[dict]:
+    """Test không đẩy task thật vào Redis (tránh worker dev đang chạy nhận task của DB test)."""
+    sent: list[dict] = []
+
+    def fake_send_task(name, *, queue, kwargs=None, task_id=None):
+        sent.append({"name": name, "queue": queue, "kwargs": kwargs, "task_id": task_id})
+
+    monkeypatch.setattr("app.services.pipeline_task_service.send_task", fake_send_task)
+    # Lệnh dừng task (huỷ / bộ dọn task treo / hết giờ chờ) cũng không gửi tới Redis thật
+    monkeypatch.setattr("app.services.pipeline_task_service.revoke_task", lambda task_id: None)
+    monkeypatch.setattr("app.integrations.task_queue.revoke_task", lambda task_id: None)
+    return sent

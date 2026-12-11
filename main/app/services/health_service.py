@@ -1,5 +1,6 @@
 from app import __version__
-from app.integrations import storage, task_queue
+from app.integrations import task_queue
+from app.integrations.file_storage import get_file_storage
 from app.integrations.redis_client import ping_redis
 from app.repositories.system_repository import SystemRepository
 from app.schemas.health import HealthResponse
@@ -14,7 +15,8 @@ class HealthService:
         services = {
             "database": self.system_repository.ping(),
             "redis": redis_ok,
-            "storage": storage.bucket_exists(),
+            # Kho ảnh là Google Drive (D073): đã cấu hình khoá Drive chưa (không gọi mạng)
+            "storage": bool(getattr(get_file_storage(), "available", False)),
             # Chỉ hỏi worker khi Redis sống, tránh chờ timeout vô ích.
             "worker": redis_ok and self._worker_online(),
         }

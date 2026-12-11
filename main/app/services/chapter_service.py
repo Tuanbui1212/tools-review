@@ -1,22 +1,27 @@
 import logging
 from collections.abc import Sequence
-from pathlib import Path
 
-from fastapi import HTTPException, status
+from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-logger = logging.getLogger(__name__)
-
+from app.core.errors import BadRequestError, ConflictError, NotFoundError
+from app.core.media_url import sign_media_url
+from app.integrations.file_storage import sniff_mime
 from app.models.chapter import Chapter, ChapterPage
+from app.models.chapter_panel import ChapterPanel
 from app.models.user import User
 from app.repositories.chapter_page_repository import ChapterPageRepository
+from app.repositories.chapter_panel_repository import ChapterPanelRepository
 from app.repositories.chapter_repository import ChapterRepository
 from app.repositories.project_member_repository import ProjectMemberRepository
 from app.repositories.project_repository import ProjectRepository
 from app.schemas.chapter import ChapterCreate, ChapterPageRead, ChapterUpdate
 from app.services.image_ingest_service import ImageIngestService
-from app.services.project_policy import ProjectPolicy
+from app.services.project_access import ProjectAccess, lock_idle_chapter
+from app.services.storage_cleanup_service import StorageCleanupService
+
+logger = logging.getLogger(__name__)
 
 
 class ChapterService:
@@ -35,48 +40,24 @@ class ChapterService:
         self.project_repo = project_repo
         self.member_repo = member_repo
         self.ingest_service = ingest_service or ImageIngestService()
+        self.access = ProjectAccess(db)
 
     def _commit(self) -> None:
         try:
             self.db.commit()
         except IntegrityError as exc:
             self.db.rollback()
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail="Dữ liệu bị trùng lặp hoặc xung đột",
-            ) from exc
+            raise ConflictError("conflict", "Dữ liệu bị trùng lặp hoặc xung đột") from exc
 
-    def _get_project_and_check_view(self, actor: User, project_id: int):
-        project = self.project_repo.get_with_details(project_id)
-        if not project or project.deleted_at is not None:
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Không tìm thấy dự án")
-
-        membership = self.member_repo.get_membership(project_id, actor.id)
-        if not ProjectPolicy.can_view(actor, project, membership):
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Không tìm thấy dự án")
-        return project, membership
-
-    def _get_chapter_and_check_view(self, actor: User, chapter_id: int) -> tuple[Chapter, any]:
-        chapter = self.chapter_repo.get_by_id(chapter_id)
-        if not chapter:
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Không tìm thấy tập truyện")
-
-        project, membership = self._get_project_and_check_view(actor, chapter.project_id)
-        return chapter, (project, membership)
-
-    def _check_edit_permission(self, actor: User, project, membership):
-        if not ProjectPolicy.can_edit(actor, project, membership):
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="Bạn không có quyền chỉnh sửa tập truyện này",
+    def _ensure_number_free(self, project_id: int, number: int, chapter_id: int | None) -> None:
+        existing = self.chapter_repo.get_by_project_and_number(project_id, number)
+        if existing and existing.id != chapter_id:
+            raise ConflictError(
+                "chapter_number_exists",
+                f"Tập truyện số {number} đã tồn tại trong dự án",
             )
 
-    def _check_delete_permission(self, actor: User, project, membership):
-        if not ProjectPolicy.can_delete(actor, project, membership):
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="Chỉ chủ sở hữu hoặc quản lý mới có quyền xoá tập truyện này",
-            )
+    # ------------------------------------------------------------------ chapter
 
     def list_chapters(
         self,
@@ -87,7 +68,7 @@ class ChapterService:
         offset: int = 0,
         limit: int = 100,
     ) -> tuple[Sequence[Chapter], int]:
-        self._get_project_and_check_view(actor, project_id)
+        self.access.project_for_view(actor, project_id)
         return self.chapter_repo.list_by_project(
             project_id,
             status=status_filter,
@@ -96,30 +77,17 @@ class ChapterService:
         )
 
     def create_chapter(self, actor: User, project_id: int, data: ChapterCreate) -> Chapter:
-        project, membership = self._get_project_and_check_view(actor, project_id)
-        self._check_edit_permission(actor, project, membership)
+        self.access.project_for_edit(actor, project_id)
+        self._ensure_number_free(project_id, data.chapter_number, None)
 
-        # Kiểm tra trùng chapter_number
-        existing = self.chapter_repo.get_by_project_and_number(project_id, data.chapter_number)
-        if existing:
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail=f"Tập truyện số {data.chapter_number} đã tồn tại trong dự án",
-            )
-
-        # Tạo sẵn cây thư mục lưu trữ phù hợp với dự án (Google Drive hoặc Local)
+        # Tạo sẵn thư mục chapter trên Google Drive; lỗi thì tạo lại ở lần upload đầu tiên
         storage_dir = None
         try:
-            if self.ingest_service.gdrive_client:
-                folder_id = self.ingest_service.gdrive_client.get_or_create_chapter_folder(
-                    project_id, data.chapter_number
-                )
-                storage_dir = f"gdrive:{folder_id}"
-            else:
-                target_dir = self.ingest_service.get_chapter_storage_dir(project_id, data.chapter_number)
-                storage_dir = str(target_dir)
+            storage_dir = self.ingest_service.storage.chapter_folder(
+                project_id, data.chapter_number, None
+            )
         except Exception as e:
-            logger.warning(f"Không thể khởi tạo trước thư mục chapter: {e}")
+            logger.warning(f"Không thể khởi tạo trước thư mục chapter trên Drive: {e}")
 
         chapter = Chapter(
             project_id=project_id,
@@ -135,35 +103,20 @@ class ChapterService:
         return chapter
 
     def get_chapter(self, actor: User, chapter_id: int) -> Chapter:
-        chapter, _ = self._get_chapter_and_check_view(actor, chapter_id)
+        chapter, _ = self.access.chapter_for_view(actor, chapter_id)
         return chapter
 
     def update_chapter(self, actor: User, chapter_id: int, data: ChapterUpdate) -> Chapter:
-        chapter, (project, membership) = self._get_chapter_and_check_view(actor, chapter_id)
-        self._check_edit_permission(actor, project, membership)
+        chapter, _ = self.access.chapter_for_edit(actor, chapter_id)
 
         if data.chapter_number is not None and data.chapter_number != chapter.chapter_number:
-            # Kiểm tra trùng chapter_number trong dự án
-            existing = self.chapter_repo.get_by_project_and_number(chapter.project_id, data.chapter_number)
-            if existing and existing.id != chapter.id:
-                raise HTTPException(
-                    status_code=status.HTTP_409_CONFLICT,
-                    detail=f"Tập truyện số {data.chapter_number} đã tồn tại trong dự án",
-                )
+            self._ensure_number_free(chapter.project_id, data.chapter_number, chapter.id)
 
-            # Đổi tên thư mục tương ứng trên Google Drive nếu có
-            if self.ingest_service.gdrive_client:
+            # Đổi tên thư mục chapter trên Google Drive (chưa có thì để lần upload sau tạo)
+            storage = self.ingest_service.storage
+            if storage.owns(chapter.storage_dir):
                 try:
-                    if chapter.storage_dir and chapter.storage_dir.startswith("gdrive:"):
-                        folder_id = chapter.storage_dir.removeprefix("gdrive:")
-                        self.ingest_service.gdrive_client.rename_folder(
-                            folder_id, f"Chapter_{data.chapter_number}"
-                        )
-                    else:
-                        folder_id = self.ingest_service.gdrive_client.get_or_create_chapter_folder(
-                            chapter.project_id, data.chapter_number
-                        )
-                        chapter.storage_dir = f"gdrive:{folder_id}"
+                    storage.rename_folder(chapter.storage_dir, f"Chapter_{data.chapter_number}")
                 except Exception as e:
                     logger.warning(f"Lỗi khi đổi tên thư mục Google Drive: {e}")
 
@@ -179,16 +132,19 @@ class ChapterService:
         return chapter
 
     def delete_chapter(self, actor: User, chapter_id: int) -> None:
-        chapter, (project, membership) = self._get_chapter_and_check_view(actor, chapter_id)
-        self._check_delete_permission(actor, project, membership)
+        """Xoá mềm (D026) + chuyển cả thư mục ảnh của chapter vào `_trash` trên Drive (D074).
 
-        pages = self.page_repo.list_by_chapter(chapter.id)
-        for p in pages:
-            self.ingest_service.delete_file(p.file_path)
-
+        Không xoá khi chapter đang chạy task cắt khung / OCR (worker sẽ ghi vào chapter đã xoá).
+        Chapter không còn hiện ở đâu; batch xoá hẳn chapter + ảnh sau TRASH_RETENTION_DAYS ngày.
+        """
+        chapter, _ = self.access.chapter_for_delete(actor, chapter_id)
+        lock_idle_chapter(self.db, chapter)
         self.chapter_repo.soft_delete(chapter)
-        self.ingest_service.delete_chapter_storage(chapter.project_id, chapter.id)
+        StorageCleanupService(self.db, self.ingest_service.storage).trash_chapter_folder(
+            chapter, f"chapter_deleted:{chapter.id}"
+        )
 
+    # -------------------------------------------------------------------- pages
 
     def upload_images(
         self,
@@ -196,24 +152,15 @@ class ChapterService:
         chapter_id: int,
         raw_files: list[tuple[str, bytes]],
     ) -> list[ChapterPage]:
-        chapter, (project, membership) = self._get_chapter_and_check_view(actor, chapter_id)
-        self._check_edit_permission(actor, project, membership)
-
         if not raw_files:
-            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Không có file ảnh nào được chọn")
-
-        current_max = self.page_repo.get_max_page_number(chapter.id)
-        existing_hashes = self.page_repo.get_existing_hashes(chapter.id)
-
-        try:
-            pages = self.ingest_service.process_raw_images(
-                chapter, raw_files, current_max, existing_hashes
-            )
-        except ValueError as e:
-            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e)) from e
-
-        self.page_repo.add_pages_bulk(chapter, pages)
-        return pages
+            raise BadRequestError("no_files", "Không có file ảnh nào được chọn")
+        return self._ingest(
+            actor,
+            chapter_id,
+            lambda chapter, current_max, hashes: self.ingest_service.process_raw_images(
+                chapter, raw_files, current_max, hashes
+            ),
+        )
 
     def upload_zip(
         self,
@@ -221,29 +168,54 @@ class ChapterService:
         chapter_id: int,
         zip_content: bytes,
     ) -> list[ChapterPage]:
-        chapter, (project, membership) = self._get_chapter_and_check_view(actor, chapter_id)
-        self._check_edit_permission(actor, project, membership)
+        return self._ingest(
+            actor,
+            chapter_id,
+            lambda chapter, current_max, hashes: self.ingest_service.process_zip_file(
+                chapter, zip_content, current_max, hashes
+            ),
+        )
+
+    def _ingest(self, actor: User, chapter_id: int, process) -> list[ChapterPage]:
+        """Nạp trang mới vào chapter.
+
+        Khoá dòng chapter suốt quá trình: 2 lần upload cùng lúc không thể lấy trùng số trang.
+        Ghi DB lỗi thì xoá các file vừa đưa lên Drive (không để file mồ côi).
+        """
+        chapter, _ = self.access.chapter_for_edit(actor, chapter_id)
+        lock_idle_chapter(self.db, chapter)
 
         current_max = self.page_repo.get_max_page_number(chapter.id)
         existing_hashes = self.page_repo.get_existing_hashes(chapter.id)
+        try:
+            pages = process(chapter, current_max, existing_hashes)
+        except ValueError as e:
+            self.db.rollback()
+            raise BadRequestError("invalid_upload", str(e)) from e
 
         try:
-            pages = self.ingest_service.process_zip_file(
-                chapter, zip_content, current_max, existing_hashes
-            )
-        except ValueError as e:
-            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e)) from e
-
-        self.page_repo.add_pages_bulk(chapter, pages)
+            self.page_repo.add_pages_bulk(chapter, pages)
+        except IntegrityError as exc:
+            self.db.rollback()
+            self.ingest_service.trash_files([p.file_path for p in pages], "upload_failed")
+            raise ConflictError(
+                "upload_conflict", "Chapter vừa được cập nhật ở nơi khác, vui lòng tải lên lại"
+            ) from exc
+        except Exception:
+            self.db.rollback()
+            self.ingest_service.trash_files([p.file_path for p in pages], "upload_failed")
+            raise
         return pages
 
     def list_pages(self, actor: User, chapter_id: int) -> list[ChapterPageRead]:
-        chapter, _ = self._get_chapter_and_check_view(actor, chapter_id)
+        chapter, _ = self.access.chapter_for_view(actor, chapter_id)
         pages = self.page_repo.list_by_chapter(chapter.id)
 
         results: list[ChapterPageRead] = []
         for p in pages:
-            file_url = f"/api/v1/chapters/{chapter.id}/pages/{p.id}/file"
+            file_url = sign_media_url(
+                f"/api/v1/chapters/{chapter.id}/pages/{p.id}/file", p.file_hash[:12], actor.id
+            )
             item = ChapterPageRead(
                 id=p.id,
                 chapter_id=p.chapter_id,
@@ -255,82 +227,74 @@ class ChapterService:
                 mime_type=p.mime_type,
                 file_hash=p.file_hash,
                 is_duplicate_hash=p.is_duplicate_hash,
+                panel_status=p.panel_status,
+                panel_error=p.panel_error,
                 file_url=file_url,
                 created_at=p.created_at,
             )
             results.append(item)
         return results
 
-    def reorder_pages(self, actor: User, chapter_id: int, page_ids: list[int]) -> list[ChapterPageRead]:
-        chapter, (project, membership) = self._get_chapter_and_check_view(actor, chapter_id)
-        self._check_edit_permission(actor, project, membership)
-
+    def reorder_pages(
+        self, actor: User, chapter_id: int, page_ids: list[int]
+    ) -> list[ChapterPageRead]:
+        chapter, _ = self.access.chapter_for_edit(actor, chapter_id)
+        lock_idle_chapter(self.db, chapter)
         try:
             self.page_repo.reorder_pages(chapter, page_ids)
-            # Tái tính toán số thứ tự panel_number xuyên suốt chapter nếu đã có panels
-            from app.models.chapter_panel import ChapterPanel
-            from sqlalchemy import select
-            panels_stmt = (
-                select(ChapterPanel)
-                .join(ChapterPage, ChapterPanel.chapter_page_id == ChapterPage.id)
-                .where(ChapterPanel.chapter_id == chapter_id)
-                .order_by(ChapterPage.page_number.asc(), ChapterPanel.panel_index_in_page.asc())
-            )
-            existing_panels = self.db.scalars(panels_stmt).all()
-            if existing_panels:
-                for idx, panel in enumerate(existing_panels, start=1):
-                    panel.panel_number = idx
-                    self.db.add(panel)
-                self.db.commit()
         except ValueError as e:
-            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e)) from e
-
+            self.db.rollback()
+            raise BadRequestError("invalid_page_ids", str(e)) from e
+        # Đánh lại panel_number xuyên suốt chapter theo thứ tự trang mới, cùng 1 transaction
+        ChapterPanelRepository(self.db).renumber_chapter(chapter.id)
+        self._commit()
         return self.list_pages(actor, chapter.id)
 
     def delete_page(self, actor: User, chapter_id: int, page_id: int) -> None:
-        chapter, (project, membership) = self._get_chapter_and_check_view(actor, chapter_id)
-        self._check_edit_permission(actor, project, membership)
+        chapter, _ = self.access.chapter_for_edit(actor, chapter_id)
+        lock_idle_chapter(self.db, chapter)
 
         page = self.page_repo.get_by_id(page_id)
         if not page or page.chapter_id != chapter.id:
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Không tìm thấy trang ảnh")
+            raise NotFoundError("page_not_found", "Không tìm thấy trang ảnh")
 
-        file_path = page.file_path
+        files = [page.file_path, *self._panel_image_paths(page_id=page.id)]
         self.page_repo.delete_page_and_reindex(chapter, page)
-        self.ingest_service.delete_file(file_path)
+        # Panel của trang bị xoá đã bị xoá theo (CASCADE) -> đánh số lại để không bị nhảy cóc
+        ChapterPanelRepository(self.db).renumber_chapter(chapter.id)
+        self._commit()
+        self.ingest_service.trash_files(files, "page_deleted")
 
     def clear_all_pages(self, actor: User, chapter_id: int) -> None:
-        chapter, (project, membership) = self._get_chapter_and_check_view(actor, chapter_id)
-        self._check_edit_permission(actor, project, membership)
+        """Xoá mọi trang của chapter, kèm ảnh panel đã cắt (vào _trash trên Drive, D074)."""
+        chapter, _ = self.access.chapter_for_edit(actor, chapter_id)
+        lock_idle_chapter(self.db, chapter)
 
-        file_paths = self.page_repo.clear_all_pages(chapter)
-        for fp in file_paths:
-            self.ingest_service.delete_file(fp)
+        panel_files = self._panel_image_paths(chapter_id=chapter.id)
+        page_files = self.page_repo.clear_all_pages(chapter)
+        self._commit()
+        self.ingest_service.trash_files(page_files + panel_files, "pages_cleared")
 
-    def get_page_file_path(self, actor: User, chapter_id: int, page_id: int) -> Path:
-        chapter, _ = self._get_chapter_and_check_view(actor, chapter_id)
-        page = self.page_repo.get_by_id(page_id)
-        if not page or page.chapter_id != chapter.id:
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Không tìm thấy trang ảnh")
+    def _panel_image_paths(
+        self, *, chapter_id: int | None = None, page_id: int | None = None
+    ) -> list[str]:
+        stmt = select(ChapterPanel.image_path).where(ChapterPanel.image_path.is_not(None))
+        if chapter_id is not None:
+            stmt = stmt.where(ChapterPanel.chapter_id == chapter_id)
+        if page_id is not None:
+            stmt = stmt.where(ChapterPanel.chapter_page_id == page_id)
+        return [p for p in self.db.scalars(stmt).all() if p]
 
-        try:
-            return self.ingest_service.get_local_file_path(page.file_path)
-        except Exception as e:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail=f"Tệp ảnh không tồn tại hoặc lỗi tải từ storage: {e}",
-            ) from e
+    # -------------------------------------------------------------------- files
 
-    def get_page_file_path_internal(self, chapter_id: int, page_id: int) -> Path:
+    def get_page_image(self, actor: User, chapter_id: int, page_id: int) -> tuple[bytes, str]:
+        chapter, _ = self.access.chapter_for_view(actor, chapter_id)
+        return self.get_page_image_internal(chapter.id, page_id)
+
+    def get_page_image_internal(self, chapter_id: int, page_id: int) -> tuple[bytes, str]:
+        """Ảnh trang (bytes, mime) đọc từ Google Drive."""
         page = self.page_repo.get_by_id(page_id)
         if not page or page.chapter_id != chapter_id:
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Không tìm thấy trang ảnh")
-        try:
-            return self.ingest_service.get_local_file_path(page.file_path)
-        except Exception as e:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail=f"Tệp ảnh không tồn tại hoặc lỗi tải từ storage: {e}",
-            ) from e
-
-
+            raise NotFoundError("page_not_found", "Không tìm thấy trang ảnh")
+        content = self.ingest_service.read_page(page)
+        return content, page.mime_type or sniff_mime(content)
