@@ -107,6 +107,100 @@ CREATE INDEX ix_pipeline_tasks_chapter ON pipeline_tasks(chapter_id);
 CREATE INDEX ix_pipeline_tasks_status ON pipeline_tasks(status);
 ```
 
+### 3.4. Theo dõi job worker và bộ dọn task kẹt (bổ sung 2026-12-11, D072, migration `0012_task_tracking`)
+
+Bảng `pipeline_tasks` thêm 4 cột:
+
+| Cột | Ý nghĩa |
+|---|---|
+| `mode` | `async` = task chạy nền; `sync` = Main gửi rồi chờ kết quả (cắt lại / quét lại 1 trang, 1 khung, OCR vùng). Trước đây task đồng bộ không có bản ghi nào. |
+| `worker_name` | Process đang xử lý, dạng `<service>@<máy hoặc container>:<pid>` (worker gửi kèm mỗi lần báo tiến độ). |
+| `attempt` | Số lần chạy: 1 khi worker nhận lần đầu, +1 mỗi lần task được giao lại cho process khác (worker trước chết giữa chừng). |
+| `last_heartbeat_at` | Lần cuối worker báo về (mỗi lần báo tiến độ là 1 heartbeat). |
+
+Bảng mới `pipeline_task_events`: lịch sử từng task, mỗi sự kiện 1 dòng, xem qua `GET /api/v1/tasks/{task_id}/events`.
+
+| `event` | Khi nào |
+|---|---|
+| `created` | Tạo task (ghi người tạo) |
+| `status` | Đổi trạng thái (pending → processing → completed / error) |
+| `reassigned` | Worker khác nhận lại task đang chạy (ghi worker cũ → worker mới) |
+| `late_report` | Worker báo kết quả sau khi task đã kết thúc: bị bỏ qua |
+| `cancelled` | Người dùng huỷ (ghi người huỷ) |
+| `stale` | Bộ dọn task kẹt đánh lỗi (ghi loại: `lost_worker`, `overtime`, `no_worker`, `sync_orphan`) |
+| `dispatch_failed` | Không đẩy được vào hàng đợi Redis |
+
+Không ghi từng % tiến độ (đã có `progress` / `stage_message` trên `pipeline_tasks` và file log).
+
+**Bộ dọn task kẹt** chạy **mỗi phút** trong **process batch riêng** (project `batch/`, `python -m app`, D074, D077), không chạy trong API Main. Quy tắc và lượt dọn nằm ở `shared/crt_shared/task_sweeper.py`, dùng chung với lệnh tay `python -m app.cli sweep-tasks` của Main. Mỗi lượt là 1 transaction giữ khoá advisory của PostgreSQL; batch còn giữ khoá leader nên chạy nhiều bản batch thì chỉ 1 bản làm việc. Task bị coi là kẹt khi:
+
+| Loại | Điều kiện | Mặc định |
+|---|---|---|
+| `lost_worker` | `processing` mà không có heartbeat quá `TASK_STALE_PROCESSING_MINUTES` | 10 phút |
+| `overtime` | `processing`, vẫn báo đều nhưng tính từ `started_at` đã chạy quá thời gian tối đa của loại task (`TASK_MAX_RUNTIME_OVERRIDES`, còn lại `TASK_MAX_RUNTIME_MINUTES`) | cắt khung 60, OCR chapter 180, khác 120 phút |
+| `no_worker` | `pending` quá `TASK_STALE_PENDING_MINUTES` mà chưa worker nào nhận | 30 phút |
+| `sync_orphan` | task đồng bộ còn `processing` quá `TASK_SYNC_STALE_MINUTES` (Main bị dừng khi đang chờ) | 5 phút |
+
+Task kẹt bị chuyển `error` với lý do dễ hiểu, ghi lịch sử `stale`, trả chapter khỏi `processing`, đồng thời gửi lệnh dừng (revoke) tới worker. Worker báo muộn sau đó bị bỏ qua.
+
+### 3.5. Kho ảnh Google Drive, `_trash` và batch dọn dẹp (D073, D074)
+
+Ảnh **chỉ lưu trên Google Drive**, không có thư mục storage trên máy chủ.
+
+- Cây thư mục: `<gốc>/Project_<id>/Chapter_<số>/` (ảnh trang) và `.../panels/` (ảnh panel), cùng `<gốc>/_trash/`.
+- Mã file trong DB dạng `gdrive:<id>`. ID của file không đổi khi chuyển thư mục, nên khôi phục chỉ cần chuyển file về chỗ cũ.
+- ~~Worker không đọc / ghi Drive, gửi và nhận ảnh qua API nội bộ của Main.~~ Từ D075 worker tự đọc / ghi Drive (mục 3.6), dùng cùng code `crt_shared` với Main.
+
+**Không xoá ngay.** Ảnh bị bỏ đi được chuyển vào `_trash`, kèm `crt_trashed_at`, `crt_origin` (thư mục cũ) và `crt_reason`:
+
+| Thao tác | Ảnh | Lý do ghi lại |
+|---|---|---|
+| Xoá trang / xoá hết trang | ảnh trang + ảnh panel của trang | `page_deleted` / `pages_cleared` |
+| Cắt lại panel / xoá panel | ảnh panel cũ | `panel_replaced` / `panel_deleted` |
+| Upload lỗi giữa chừng | ảnh vừa đưa lên | `upload_failed` / `save_failed` |
+| Worker huỷ / lỗi sau khi gửi ảnh (gọi discard) | ảnh thừa | `worker_discard` |
+| Xoá chapter | cả thư mục chapter | `chapter_deleted:<id>` |
+| Xoá dự án | thư mục mọi chapter | `project_deleted:<id>` |
+
+**Process batch** (`batch/`) chạy mỗi `BATCH_TICK_SECONDS` = 60 giây. Mỗi việc lỗi không chặn việc khác:
+
+1. `sweep_tasks`: dọn task kẹt (mục 3.4).
+2. `purge_trash`: xoá **hẳn** mục trong `_trash` quá `TRASH_RETENTION_DAYS` = 7 ngày. Mỗi lượt tối đa 200 mục. Không có quyền xoá hẳn thì đưa vào Thùng rác của Google.
+3. `purge_deleted`: xoá hẳn khỏi DB chapter / dự án đã xoá mềm quá 7 ngày. DB tự xoá theo (CASCADE) trang, panel, lời thoại, task. Trước khi xoá, batch đảm bảo thư mục ảnh đã vào `_trash`; Drive lỗi thì hoãn sang lượt sau, không để ảnh mồ côi.
+4. `scan_orphans`: mỗi lượt dò 2 dự án. Những thứ sau được chuyển vào `_trash`:
+   - file trong thư mục chapter / `panels` không DB nào trỏ tới và tạo quá `ORPHAN_MIN_AGE_HOURS` = 24 giờ;
+   - thư mục chapter không chapter nào trỏ tới;
+   - thư mục `Project_<id>` của dự án không còn trong DB.
+
+Các quy tắc liên quan:
+
+- **Khôi phục dự án** chỉ được trong 7 ngày: ảnh về chỗ cũ trước, rồi mới bỏ dấu xoá. Drive lỗi thì trả 503, DB chưa đổi. Quá 7 ngày trả 409 `restore_expired`.
+- **Xoá dự án** khi còn task đang chờ / đang chạy trả 409 `project_busy`. Xoá chapter vẫn theo `chapter_busy` (D067).
+- Worker đọc / ghi chapter / dự án đã xoá nhận lỗi `chapter_not_found` (`DataNotFoundError`): worker dừng và trả lại ảnh. Riêng việc trả lại ảnh (`discard_files`) vẫn chạy.
+- **Chapter mới cùng số** luôn có thư mục Drive mới, nên dọn chapter cũ không đụng ảnh chapter mới.
+
+### 3.6. Worker tự đọc / ghi DB + Google Drive, Main chỉ gửi ID (D075, 2026-12-11)
+
+```
+Web ──HTTP/WS──> Main ──(chỉ ID: task_id, chapter_id, page_ids…)──> Redis queue ──> Worker
+                  │                                                                  │
+                  └──── PostgreSQL <──── đọc đường dẫn ảnh / ghi panel, lời thoại, tiến độ
+                  └──── Google Drive <── tải ảnh trang / lưu ảnh panel / bỏ ảnh vào _trash
+                  Main <── Redis pub/sub (tiến độ) <── Worker  → WebSocket tới Web
+```
+
+- **Main** chỉ: kiểm tra quyền, khoá chapter (`processing`), tạo bản ghi `pipeline_tasks`, đẩy message chỉ có ID vào hàng đợi. Message **không** chứa đường dẫn file, ảnh, khoá.
+- **Worker** dùng `crt_shared.worker_data.DataClient` (cùng tên hàm với `MainClient` cũ, nên code task gần như không đổi):
+  - đọc trang / panel / glossary, đọc `file_path` rồi tự tải ảnh từ Drive;
+  - lưu ảnh panel lên thư mục `panels` của chapter, ghi panel / lời thoại / trạng thái từng trang, từng khung;
+  - ghi tiến độ task thẳng vào `pipeline_tasks` (đủ luật D072: báo muộn bị bỏ qua, `attempt`, `worker_name`, trả chapter khi xong) và publish lên kênh Redis `task_progress:<id>` để Main đẩy WebSocket.
+- **Logic một chỗ**: `crt_shared.pipeline_store.PipelineStore` (SQLAlchemy Core, bảng được *reflect* từ DB). Main dùng lại đúng lớp này cho các API cũ, nên test của Main kiểm tra luôn code worker chạy (`tests/test_worker_data.py` chạy `DataClient` trên DB test).
+- **Schema** vẫn do Alembic của Main quản lý. Worker không có model riêng; khi đổi cột cần cập nhật `PipelineStore` cùng lúc.
+- **Kết nối**: mỗi process Celery tạo engine DB / kho Drive riêng sau khi fork (khoá theo `pid`), pool nhỏ (`DB_POOL_SIZE`=3). `/health` của worker báo `"database"` thay cho `"main"`.
+- **Cấu hình worker**: `DATABASE_URL`, `REDIS_URL`, `STORAGE_BACKEND`, `GOOGLE_DRIVE_*` (cùng bộ với Main), `MEDIA_CACHE_MB`. Bỏ `MAIN_API_URL`, `INTERNAL_API_TOKEN`, `S3_*`.
+- **Build**: mọi image build từ gốc repo (`context: ..`) để `COPY shared`; `.dockerignore` ở gốc chỉ cho mã nguồn vào context.
+- **API nội bộ** `/api/v1/internal/*` của Main vẫn giữ (gọi cùng `PipelineStore`) để công cụ / test cũ dùng được, nhưng worker không còn gọi. Có thể bỏ ở bản sau.
+
 ---
 
 ## 4. Đặc tả API Endpoints

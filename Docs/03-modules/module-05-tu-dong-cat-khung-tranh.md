@@ -2,7 +2,7 @@
 
 > **Trạng thái:** 🧪 **NGHIỆM THU & ĐÃ HOÀN THÀNH TRIỂN KHAI**  
 > **Công đoạn Pipeline:** S3 (Tách panel & Xác định thứ tự đọc truyện)  
-> **Phạm vi:** Worker AI (`worker-ai/`) + Main Backend API (`main/`) + Giao diện Web Canvas (`web/`)  
+> **Phạm vi:** Worker Panel (`worker-panel/`) + Main Backend API (`main/`) + Giao diện Web Canvas (`web/`)  
 > **Branch:** `feature/module-05-panel-extraction`
 
 ---
@@ -21,7 +21,7 @@
 
 ## 2. Mục tiêu cốt lõi của Module 05
 
-1. **Tự động hoá tối đa:** Người dùng bấm *"Bắt đầu cắt khung tranh"* $\rightarrow$ Task được đẩy vào `ai_queue` của `worker-ai` $\rightarrow$ Tự động bóc tách toàn bộ 20–50 trang truyện chỉ trong 10–20 giây.
+1. **Tự động hoá tối đa:** Người dùng bấm *"Bắt đầu cắt khung tranh"* $\rightarrow$ Task được đẩy vào `panel_queue` của `worker-panel` $\rightarrow$ Tự động bóc tách toàn bộ 20–50 trang truyện chỉ trong 10–20 giây.
 2. **Tiến độ Real-time:** Nhận event qua WebSocket từ Redis Pub/Sub, hiển thị thanh tiến độ: `Đang cắt trang 5/24... (30%)`.
 3. **Công cụ can thiệp thủ công (Human-in-the-loop):** AI không bao giờ đúng 100%, do đó giao diện Web Canvas cho phép người dùng xem lại, sửa nhanh các khung nhận diện lệch hoặc đổi thứ tự đọc trước khi bấm duyệt.
 
@@ -30,9 +30,9 @@
 ## 3. Kiến trúc Luồng dữ liệu (Data Flow)
 
 ```
-[Web Client] ──(1) Bấm "Cắt khung tranh"──> [Main API] ──(2) Tạo PipelineTask (ai_queue)──> [Redis Broker]
+[Web Client] ──(1) Bấm "Cắt khung tranh"──> [Main API] ──(2) Tạo PipelineTask (panel_queue)──> [Redis Broker]
                                                                                                     │
-[Web Client] <──(5) WebSocket báo tiến độ % <── [Redis Pub/Sub] <──(4) Báo % tiến độ ─────────── [worker-ai]
+[Web Client] <──(5) WebSocket báo tiến độ % <── [Redis Pub/Sub] <──(4) Báo % tiến độ ─────────── [worker-panel]
                                                                                                     │ (3) Đọc ảnh gốc
                                                                                                     ▼
 [Web Client] <──(7) Xem & Sửa Canvas ──── [Main API] <──(6) Lưu toạ độ & đẩy ảnh panel ──── [Google Drive]
@@ -80,7 +80,7 @@ CREATE INDEX ix_chapter_panels_chapter ON chapter_panels(chapter_id, panel_numbe
 
 ### 5.1. Kích hoạt & Điều phối tác vụ
 * `POST /api/v1/chapters/{chapter_id}/extract-panels`  
-  * Đẩy task `ai.extract_panels` vào `ai_queue` của `worker-ai`.
+  * Đẩy task `ai.extract_panels` vào `panel_queue` của `worker-panel`.
   * Trả về `task_id` để FE lắng nghe WebSocket.
 * `POST /api/v1/chapter-pages/{page_id}/extract-panels`  
   * Cắt lại riêng cho 1 trang duy nhất khi người dùng yêu cầu.
@@ -123,7 +123,7 @@ Giao diện biên tập panel sẽ nằm tại tab **"Cắt khung tranh"** trong
 
 | Giai đoạn | Nội dung công việc chi tiết | Dự kiến bàn giao |
 |---|---|---|
-| **Phase 1: Thuật toán Worker AI** | • Viết thuật toán cắt khung tranh bằng OpenCV (Morphology + Contour Filtering) trong `worker-ai`.<br>• Viết hàm tính toán thứ tự đọc (`rtl`, `ltr`, `vertical`).<br>• Task Celery `ai.extract_panels` nhận task, cắt ảnh, đẩy lên Google Drive và báo tiến độ qua Redis Pub/Sub. | Ngày 1 |
+| **Phase 1: Thuật toán Worker Panel** | • Viết thuật toán cắt khung tranh bằng OpenCV (Morphology + Contour Filtering) trong `worker-panel`.<br>• Viết hàm tính toán thứ tự đọc (`rtl`, `ltr`, `vertical`).<br>• Task Celery `ai.extract_panels` nhận task, cắt ảnh, đẩy lên Google Drive và báo tiến độ qua Redis Pub/Sub. | Ngày 1 |
 | **Phase 2: Database & Backend API** | • Migration `0006_chapter_panels` trong `main`.<br>• Model, Repository, Service cho `ChapterPanel`.<br>• Các endpoint API: trigger cắt khung, lấy danh sách, cập nhật toạ độ và reorder panel. | Ngày 1 |
 | **Phase 3: Giao diện Web Canvas** | • Xây dựng Canvas Editor component trên React (vẽ box, resize, di chuyển, zoom).<br>• Kết nối WebSocket nhận % tiến độ khi đang chạy cắt tự động.<br>• Thao tác chỉnh sửa, đổi thứ tự và xem preview các mảnh panel đã cắt. | Ngày 2 |
 | **Phase 4: Kiểm thử & Nghiệm thu** | • Test trên bộ 24 trang One Piece Chapter 2 đã tải.<br>• Đánh giá độ chính xác thuật toán cắt và độ mượt mà của Web Canvas.<br>• Nghiệm thu hoàn thành Module 05. | Ngày 2 |

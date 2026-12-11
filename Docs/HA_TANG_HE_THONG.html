@@ -1,0 +1,271 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hạ tầng Comic Review Tool</title>
+<meta name="claude:search" content="Sơ đồ hạ tầng của Comic Review Tool: trình duyệt Web, Main FastAPI, PostgreSQL, Redis, Google Drive (kho ảnh duy nhất, có thùng rác _trash), hai worker cắt khung và OCR, và process batch dọn dẹp chạy riêng. Trang vẽ các mũi tên có nhãn giữa các thành phần, luồng một job từ lúc bấm nút tới khi xong, bảng cổng và dữ liệu nằm ở đâu. Giống một architecture diagram hay system overview.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#e9eaec,#141517);--card:light-dark(#ffffff,#1d1f22);--ink:light-dark(#111214,#eceef1);--mute:light-dark(#55595f,#a3a8b0);--line:light-dark(#c9ccd1,#34373c);--acc:#ff4f00}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Geist,system-ui,sans-serif;overflow-x:clip}
+.band{padding-block:clamp(28px,4vw,56px);padding-left:max(5vw,16px);padding-right:max(5vw,16px)}
+.wrap{max-width:1240px;margin:0 auto}
+h1{font-size:clamp(32px,4.4vw,48px);line-height:1.05;font-weight:700;margin:0 0 12px;letter-spacing:-.01em}
+h2{font-size:clamp(24px,2.6vw,32px);line-height:1.1;margin:0 0 16px}
+p.lead{max-width:68ch;color:var(--mute);margin:0 0 20px;font-size:17px}
+figure{margin:0;background:var(--card);border-radius:14px;padding:clamp(10px,2vw,22px)}
+.scroll{overflow-x:auto}
+svg.arch{display:block;width:100%;min-width:760px;height:auto;color:var(--ink)}
+figcaption{color:var(--mute);font-size:14px;margin-top:10px}
+.dark{background:#111214;color:#eceef1}
+:root[data-theme=dark] .dark{background:#0b0c0d}
+.dark p.lead{color:#a3a8b0}
+ol.steps{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:12px;counter-reset:s}
+ol.steps li{counter-increment:s;background:#1d1f22;border-radius:12px;padding:16px 16px 16px 56px;position:relative}
+ol.steps li::before{content:counter(s);position:absolute;left:16px;top:14px;width:28px;height:28px;border-radius:50%;background:var(--acc);color:#111;font-weight:700;display:grid;place-items:center;font-size:14px}
+ol.steps b{display:block;margin-bottom:2px}
+ol.steps span{color:#b9bec6;font-size:15px}
+ol.steps code{color:#ffb38f}
+table{width:100%;border-collapse:collapse;background:var(--card);border-radius:12px;overflow:hidden;font-size:15px}
+th,td{text-align:left;padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-weight:500;color:var(--mute);font-size:14px}
+td:first-child{font-weight:500;white-space:nowrap}
+code{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:.92em;overflow-wrap:anywhere}
+.grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:16px}
+.note{background:var(--card);border-radius:12px;padding:16px 18px}
+.note h3{margin:0 0 6px;font-size:17px}
+.note p{margin:0;color:var(--mute);font-size:15px}
+.note.warn{box-shadow:inset 4px 0 0 var(--acc)}
+.legend{display:flex;flex-wrap:wrap;gap:18px;font-size:14px;color:var(--mute);margin:0 0 12px}
+.legend i{display:inline-block;width:28px;height:0;border-top:2.5px solid currentColor;vertical-align:middle;margin-right:6px}
+.legend .o i{border-color:var(--acc)}
+.legend .d i{border-top-style:dashed}
+@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--line)}.stack td{display:flow-root;border:0;padding:3px 12px;padding-inline-start:calc(8em + 12px);text-align:start;white-space:normal}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;color:var(--mute);font-weight:400}.stack td:empty{display:none}}
+</style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body>
+
+<section class="band">
+<div class="wrap">
+<h1>Main chỉ gửi ID, worker tự đọc / ghi DB và Google Drive</h1>
+<p class="lead">Trình duyệt chỉ nói chuyện với Main. Main kiểm tra quyền, khoá chapter, tạo task rồi đẩy vào Redis một message <b>chỉ có ID</b>. Worker nhận ID, tự đọc PostgreSQL để biết đường dẫn ảnh, tự tải / lưu ảnh trên Google Drive, tự ghi kết quả và tiến độ vào DB (D075). Ảnh chỉ nằm trên Google Drive, máy chủ không có thư mục storage. Batch là process riêng: mỗi phút dọn task kẹt và dọn thùng rác <code>_trash</code> trên Drive.</p>
+<div class="legend">
+  <span class="o"><i></i>đường đi của job</span>
+  <span><i></i>gọi trực tiếp</span>
+</div>
+<figure>
+<div class="scroll">
+<svg class="arch" viewBox="0 0 1200 740" role="img" aria-label="Sơ đồ hạ tầng: trình duyệt gọi Main qua HTTP và WebSocket; Main đọc ghi PostgreSQL, lưu ảnh upload lên Google Drive và đẩy message chỉ có ID vào Redis; worker-panel và worker-ocr lấy ID từ Redis, đọc ghi thẳng PostgreSQL và Google Drive, publish tiến độ lên Redis; process batch riêng đọc ghi PostgreSQL và xoá hẳn ảnh trong thư mục _trash trên Google Drive.">
+<defs>
+  <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker>
+  <marker id="ao" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#ff4f00"/></marker>
+</defs>
+<g font-family="Geist, system-ui, sans-serif" fill="currentColor">
+
+<!-- Trình duyệt -->
+<rect x="20" y="230" width="200" height="150" rx="12" fill="none" stroke="currentColor" stroke-width="2"/>
+<text x="120" y="262" text-anchor="middle" font-size="17" font-weight="700">Trình duyệt (FE)</text>
+<text x="120" y="288" text-anchor="middle" font-size="13">React + Vite + Ant Design</text>
+<text x="120" y="308" text-anchor="middle" font-size="13">TanStack Query</text>
+<text x="120" y="340" text-anchor="middle" font-size="13" opacity=".75">dev: localhost:3000</text>
+<text x="120" y="360" text-anchor="middle" font-size="13" opacity=".75">thư mục web/</text>
+
+<!-- Batch -->
+<rect x="20" y="450" width="250" height="190" rx="12" fill="none" stroke="currentColor" stroke-width="2.5"/>
+<text x="145" y="480" text-anchor="middle" font-size="17" font-weight="700">Batch dọn dẹp</text>
+<text x="145" y="500" text-anchor="middle" font-size="13" opacity=".75">process riêng · thư mục batch/</text>
+<g font-size="13">
+  <text x="38" y="528">mỗi 60 s, 1 bản giữ khoá leader:</text>
+  <text x="38" y="550">· dọn task kẹt (revoke qua Redis)</text>
+  <text x="38" y="570">· xoá hẳn _trash quá 7 ngày</text>
+  <text x="38" y="590">· xoá hẳn bản ghi đã xoá &gt; 7 ngày</text>
+  <text x="38" y="610">· ảnh mồ côi → _trash</text>
+</g>
+
+<!-- Main -->
+<rect x="330" y="120" width="250" height="350" rx="14" fill="none" stroke="currentColor" stroke-width="3"/>
+<text x="455" y="154" text-anchor="middle" font-size="19" font-weight="700">Main · FastAPI</text>
+<text x="455" y="176" text-anchor="middle" font-size="13" opacity=".75">:8000 · thư mục main/</text>
+<g font-size="13">
+  <rect x="348" y="194" width="214" height="36" rx="7" fill="currentColor" fill-opacity=".07"/>
+  <text x="360" y="217">REST API  /api/v1/*</text>
+  <rect x="348" y="238" width="214" height="36" rx="7" fill="currentColor" fill-opacity=".07"/>
+  <text x="360" y="261">WebSocket  /api/v1/ws/*</text>
+  <rect x="348" y="282" width="214" height="36" rx="7" fill="currentColor" fill-opacity=".03"/>
+  <text x="360" y="305" opacity=".55">API nội bộ (worker không dùng)</text>
+  <rect x="348" y="326" width="214" height="36" rx="7" fill="currentColor" fill-opacity=".07"/>
+  <text x="360" y="349">Google Drive client · cache RAM</text>
+  <rect x="348" y="370" width="214" height="36" rx="7" fill="#ff4f00" fill-opacity=".14"/>
+  <text x="360" y="393">Celery producer: chỉ gửi ID</text>
+  <text x="455" y="440" text-anchor="middle" opacity=".75">không ghi ảnh xuống đĩa</text>
+</g>
+
+<!-- PostgreSQL -->
+<rect x="690" y="30" width="230" height="140" rx="12" fill="none" stroke="currentColor" stroke-width="2"/>
+<text x="805" y="60" text-anchor="middle" font-size="17" font-weight="700">PostgreSQL 17</text>
+<text x="805" y="80" text-anchor="middle" font-size="13" opacity=".75">:5432 · DB crt</text>
+<text x="805" y="106" text-anchor="middle" font-size="13">users, projects, chapters</text>
+<text x="805" y="125" text-anchor="middle" font-size="13">pages, panels, dialogues</text>
+<text x="805" y="144" text-anchor="middle" font-size="13">pipeline_tasks + task_events</text>
+
+<!-- Redis -->
+<rect x="690" y="290" width="230" height="150" rx="12" fill="none" stroke="#ff4f00" stroke-width="2.5"/>
+<text x="805" y="320" text-anchor="middle" font-size="17" font-weight="700">Redis 7</text>
+<text x="805" y="340" text-anchor="middle" font-size="13" opacity=".75">:6379</text>
+<text x="805" y="366" text-anchor="middle" font-size="13">4 hàng đợi Celery</text>
+<text x="805" y="385" text-anchor="middle" font-size="13">kết quả task đồng bộ</text>
+<text x="805" y="404" text-anchor="middle" font-size="13">pub/sub tiến độ (worker → Main)</text>
+<text x="805" y="423" text-anchor="middle" font-size="13">lệnh dừng (revoke)</text>
+
+<!-- Google Drive -->
+<rect x="690" y="560" width="230" height="150" rx="12" fill="none" stroke="currentColor" stroke-width="2.5"/>
+<text x="805" y="590" text-anchor="middle" font-size="17" font-weight="700">Google Drive</text>
+<text x="805" y="610" text-anchor="middle" font-size="13" opacity=".75">nơi DUY NHẤT lưu ảnh</text>
+<text x="805" y="636" text-anchor="middle" font-size="13">Project_x/Chapter_y/ (trang)</text>
+<text x="805" y="655" text-anchor="middle" font-size="13">…/panels/ (ảnh panel)</text>
+<text x="805" y="680" text-anchor="middle" font-size="13" font-weight="700">_trash/ · giữ 7 ngày</text>
+
+<!-- worker-panel -->
+<rect x="990" y="150" width="190" height="140" rx="12" fill="none" stroke="currentColor" stroke-width="2"/>
+<text x="1085" y="180" text-anchor="middle" font-size="17" font-weight="700">worker-panel</text>
+<text x="1085" y="200" text-anchor="middle" font-size="13" opacity=".75">CPU · OpenCV</text>
+<text x="1085" y="224" text-anchor="middle" font-size="13">cắt khung trong RAM</text>
+<text x="1085" y="243" text-anchor="middle" font-size="13">PANEL_CONCURRENCY process (1)</text>
+<text x="1085" y="268" text-anchor="middle" font-size="13" opacity=".75">health :8103</text>
+
+<!-- worker-ocr -->
+<rect x="990" y="330" width="190" height="170" rx="12" fill="none" stroke="currentColor" stroke-width="2"/>
+<text x="1085" y="360" text-anchor="middle" font-size="17" font-weight="700">worker-ocr</text>
+<text x="1085" y="380" text-anchor="middle" font-size="13" opacity=".75">GPU · RapidOCR + VietOCR</text>
+<text x="1085" y="404" text-anchor="middle" font-size="13">nhận diện lời thoại</text>
+<text x="1085" y="423" text-anchor="middle" font-size="13">OCR_CONCURRENCY process (1)</text>
+<text x="1085" y="442" text-anchor="middle" font-size="13">ocr_fast_queue + ocr_queue</text>
+<text x="1085" y="472" text-anchor="middle" font-size="13" opacity=".75">health :8102</text>
+
+<!-- FE <-> Main -->
+<line x1="220" y1="278" x2="328" y2="278" stroke="currentColor" stroke-width="2" marker-end="url(#a)"/>
+<text x="275" y="268" text-anchor="middle" font-size="12">HTTP /api</text>
+<line x1="330" y1="336" x2="222" y2="336" stroke="currentColor" stroke-width="2" marker-end="url(#a)"/>
+<text x="275" y="356" text-anchor="middle" font-size="12">WebSocket</text>
+<text x="275" y="371" text-anchor="middle" font-size="12">tiến độ</text>
+
+<!-- Main <-> Postgres -->
+<path d="M580 150 H640 V100 H688" fill="none" stroke="currentColor" stroke-width="2" marker-end="url(#a)" marker-start="url(#a)"/>
+<text x="636" y="88" text-anchor="middle" font-size="12">SQL đọc / ghi</text>
+
+<!-- Batch -> Postgres (đi vòng phía trên) -->
+<path d="M20 545 H8 V14 H760 V28" fill="none" stroke="currentColor" stroke-width="2" marker-end="url(#a)"/>
+<text x="250" y="34" font-size="12">batch: SQL (dọn task kẹt, xoá bản ghi quá hạn)</text>
+
+<!-- Main -> Redis -->
+<line x1="580" y1="388" x2="688" y2="388" stroke="#ff4f00" stroke-width="2.5" marker-end="url(#ao)"/>
+<text x="634" y="378" text-anchor="middle" font-size="12">send_task (ID)</text>
+<line x1="690" y1="420" x2="582" y2="420" stroke="currentColor" stroke-width="2" marker-end="url(#a)"/>
+<text x="634" y="438" text-anchor="middle" font-size="12">pub/sub</text>
+
+<!-- Redis -> workers -->
+<path d="M920 316 H955 V250 H988" fill="none" stroke="#ff4f00" stroke-width="2.5" marker-end="url(#ao)"/>
+<text x="958" y="240" text-anchor="end" font-size="12">panel_queue</text>
+<text x="958" y="226" text-anchor="end" font-size="12">panel_fast_queue</text>
+<path d="M920 400 H988" fill="none" stroke="#ff4f00" stroke-width="2.5" marker-end="url(#ao)"/>
+<text x="955" y="392" text-anchor="middle" font-size="12">ocr_queue</text>
+<text x="955" y="416" text-anchor="middle" font-size="12">ocr_fast</text>
+
+<!-- workers -> PostgreSQL + Drive trực tiếp (D075), gom 1 trục bên phải -->
+<line x1="1180" y1="220" x2="1192" y2="220" stroke="#ff4f00" stroke-width="2.5"/>
+<line x1="1180" y1="415" x2="1192" y2="415" stroke="#ff4f00" stroke-width="2.5"/>
+<line x1="1192" y1="62" x2="1192" y2="652" stroke="#ff4f00" stroke-width="2.5"/>
+<path d="M1192 62 H922" fill="none" stroke="#ff4f00" stroke-width="2.5" marker-end="url(#ao)"/>
+<path d="M1192 652 H922" fill="none" stroke="#ff4f00" stroke-width="2.5" marker-end="url(#ao)"/>
+<text x="1056" y="54" text-anchor="middle" font-size="12">worker: SQL theo ID → đường dẫn,</text>
+<text x="1056" y="84" text-anchor="middle" font-size="12">ghi panel, lời thoại, tiến độ</text>
+<text x="1056" y="644" text-anchor="middle" font-size="12">worker: tải ảnh trang,</text>
+<text x="1056" y="672" text-anchor="middle" font-size="12">lưu ảnh panel, bỏ vào _trash</text>
+
+<!-- Main -> Drive -->
+<path d="M455 470 V600 H688" fill="none" stroke="currentColor" stroke-width="2" marker-end="url(#a)" marker-start="url(#a)"/>
+<text x="572" y="592" text-anchor="middle" font-size="12">ảnh upload, xem ảnh · xoá = vào _trash</text>
+
+<!-- Batch -> Drive -->
+<path d="M145 640 V690 H688" fill="none" stroke="currentColor" stroke-width="2" marker-end="url(#a)"/>
+<text x="420" y="682" text-anchor="middle" font-size="12">xoá HẲN mục trong _trash quá 7 ngày · dò ảnh mồ côi</text>
+</g>
+</svg>
+</div>
+<figcaption>Từ D075 worker không gọi API Main: Main chỉ gửi ID, worker tự đọc / ghi PostgreSQL và Google Drive bằng package dùng chung <code>shared/</code> (<code>crt_shared</code>), cùng một bản logic với Main. Batch cũng chạy thành process riêng (D074), nên API không phải gánh việc dọn dẹp.</figcaption>
+</figure>
+</div>
+</section>
+
+<section class="band dark">
+<div class="wrap">
+<h2>Một lần bấm "Cắt khung" đi qua hệ thống</h2>
+<p class="lead">Ví dụ cắt khung cả chapter. OCR cả chapter đi đúng đường này, chỉ đổi hàng đợi thành <code>ocr_queue</code> và worker thành worker-ocr.</p>
+<ol class="steps">
+  <li><b>Trình duyệt gọi Main</b><span><code>POST /chapters/{id}/extract-panels</code>. Main khoá chapter, kiểm tra không có task khác đang chạy.</span></li>
+  <li><b>Main ghi DB</b><span>Tạo dòng <code>pipeline_tasks</code> = pending và dòng lịch sử "created" trong <code>pipeline_task_events</code>.</span></li>
+  <li><b>Main đẩy việc vào Redis</b><span><code>send_task("ai.extract_panels")</code> vào <code>panel_queue</code> với <b>chỉ ID</b> (<code>task_id</code>, <code>chapter_id</code>, <code>page_ids</code>), trả <code>task_id</code> cho trình duyệt.</span></li>
+  <li><b>Trình duyệt mở WebSocket</b><span><code>/ws/tasks/{task_id}</code>; Main nghe kênh Redis <code>channel:task:{id}</code>.</span></li>
+  <li><b>worker-panel nhận việc</b><span>Tự ghi <code>processing</code> kèm <code>worker_name</code>, lần chạy, heartbeat vào <code>pipeline_tasks</code>.</span></li>
+  <li><b>Worker tự lấy dữ liệu</b><span>Đọc danh sách trang và <code>file_path</code> trong DB theo <code>chapter_id</code>, tự tải ảnh trang từ Drive, cắt khung trong RAM, tự lưu ảnh panel lên thư mục <code>panels</code> trên Drive.</span></li>
+  <li><b>Worker báo % sau mỗi trang</b><span>Worker ghi % vào DB rồi publish lên Redis; Main nghe kênh và đẩy % qua WebSocket xuống trình duyệt.</span></li>
+  <li><b>Worker lưu kết quả</b><span>Worker ghi <code>chapter_panels</code>, đặt task <code>completed</code> và trả chapter về "ready" ngay trong DB.</span></li>
+  <li><b>Nếu worker chết giữa chừng</b><span>Batch chạy mỗi phút thấy 10 phút không heartbeat (hoặc quá giờ tối đa), đánh lỗi task và gửi lệnh dừng. Ảnh đã gửi mà không dùng: worker trả lại, hoặc batch thấy là ảnh mồ côi sau 24 giờ và chuyển vào <code>_trash</code>.</span></li>
+  <li><b>Khi người dùng xoá</b><span>Ảnh không mất ngay mà vào <code>_trash</code> trên Drive. Khôi phục dự án trong 7 ngày thì ảnh về chỗ cũ; quá 7 ngày batch xoá hẳn.</span></li>
+</ol>
+</div>
+</section>
+
+<section class="band">
+<div class="wrap">
+<h2>Các service đang chạy và cổng</h2>
+<p class="lead">Bốn file docker-compose riêng. Worker và batch nối thẳng PostgreSQL, Redis qua <code>host.docker.internal</code> (biến <code>MAIN_HOST</code>), nên có thể đặt ở máy khác. Không service nào mount thư mục ảnh.</p>
+<table class="stack">
+<thead><tr><th>Service</th><th>Công nghệ</th><th>Cổng</th><th>Compose</th><th>File log</th></tr></thead>
+<tbody>
+<tr><td>Web (FE)</td><td>React, Vite, Ant Design</td><td>3000 (dev, proxy /api → 8000)</td><td>chạy <code>npm run dev</code> trong web/</td><td>console trình duyệt</td></tr>
+<tr><td>api (Main)</td><td>FastAPI, SQLAlchemy, Alembic</td><td>8000</td><td>main/docker-compose.yml</td><td><code>main/logs/main-*.log</code></td></tr>
+<tr><td>postgres</td><td>PostgreSQL 17 (pgvector)</td><td>5432</td><td>main/docker-compose.yml</td><td>docker logs</td></tr>
+<tr><td>redis</td><td>Redis 7.4</td><td>6379</td><td>main/docker-compose.yml</td><td>docker logs</td></tr>
+<tr><td>worker-panel</td><td>Celery, OpenCV · <code>PANEL_CONCURRENCY</code> process (mặc định 1)</td><td>không mở cổng</td><td>worker-panel/docker-compose.yml</td><td><code>worker-panel/logs/worker-panel-*.log</code></td></tr>
+<tr><td>worker-panel-api</td><td>FastAPI (health)</td><td>8103</td><td>worker-panel/docker-compose.yml</td><td><code>…/worker-panel-api-*.log</code></td></tr>
+<tr><td>worker-ocr</td><td>Celery, GPU · <code>OCR_CONCURRENCY</code> process (mặc định 1) · ocr_fast_queue + ocr_queue</td><td>không mở cổng</td><td>worker-ocr/docker-compose.yml</td><td><code>worker-ocr/logs/worker-ocr-*.log</code></td></tr>
+<tr><td>worker-ocr-api</td><td>FastAPI (health)</td><td>8102</td><td>worker-ocr/docker-compose.yml</td><td><code>…/worker-ocr-api-*.log</code></td></tr>
+<tr><td>batch</td><td>project riêng <code>batch/app</code>, <code>python -m app</code> · mỗi 60 s</td><td>không mở cổng</td><td>batch/docker-compose.yml (batch/Dockerfile)</td><td><code>batch/logs/batch-*.log</code></td></tr>
+</tbody>
+</table>
+</div>
+</section>
+
+<section class="band">
+<div class="wrap">
+<h2>Dữ liệu nằm ở đâu</h2>
+<div class="grid2">
+  <div class="note"><h3>PostgreSQL: dữ liệu nghiệp vụ</h3><p>Người dùng, dự án, thành viên, chapter, trang, panel, lời thoại, glossary. Trạng thái job: <code>pipeline_tasks</code> (trạng thái hiện tại, worker, lần chạy, heartbeat) và <code>pipeline_task_events</code> (lịch sử). Trạng thái từng trang / khung: <code>panel_status</code>, <code>ocr_status</code>.</p></div>
+  <div class="note"><h3>Redis: chỉ dữ liệu tạm</h3><p>Hàng đợi <code>panel_queue</code>, <code>panel_fast_queue</code>, <code>ocr_queue</code>, <code>ocr_fast_queue</code>; kết quả task đồng bộ; kênh pub/sub <code>channel:task:{id}</code> và <code>channel:chapter:{id}</code>. Mất Redis thì không mất dữ liệu nghiệp vụ.</p></div>
+  <div class="note"><h3>Google Drive: mọi file ảnh</h3><p><code>Project_{id}/Chapter_{số}/</code> chứa ảnh trang, <code>…/panels/</code> chứa ảnh panel. DB lưu mã <code>gdrive:&lt;id&gt;</code>. Main có cache RAM (<code>MEDIA_CACHE_MB</code>), không có cache đĩa. Chưa cấu hình Drive thì thao tác ảnh trả 503 <code>storage_not_configured</code>.</p></div>
+  <div class="note"><h3>_trash: thùng rác của app trên Drive</h3><p>Xoá trang, panel, chapter, dự án, cắt lại, worker trả ảnh: tất cả chuyển vào <code>_trash</code> kèm thời điểm và thư mục cũ (ID file không đổi). Batch xoá hẳn sau <code>TRASH_RETENTION_DAYS</code> = 7 ngày.</p></div>
+  <div class="note"><h3>Log: file theo ngày</h3><p>Mỗi service ghi <code>logs/&lt;tên&gt;-YYYY-MM-DD.log</code>, giữ 14 ngày. Main ghi request, người thực hiện, đổi trạng thái task; worker ghi từng bước của task kèm <code>task=&lt;mã&gt;</code>; batch ghi mỗi lượt dọn được gì.</p></div>
+</div>
+</div>
+</section>
+
+<section class="band">
+<div class="wrap">
+<h2>Cần biết thêm</h2>
+<div class="grid2">
+  <div class="note warn"><h3>worker-io và worker-media mới là khung</h3><p>Hai thư mục này chỉ có task <code>system.ping</code>, dành cho module sau (kịch bản, TTS, dựng video). Chưa có task nào gửi tới chúng nên sơ đồ không vẽ.</p></div>
+  <div class="note warn"><h3>Trùng cổng 8103</h3><p><code>worker-media-api</code> và <code>worker-panel-api</code> cùng khai báo cổng 8103: bật cả hai trên một máy sẽ lỗi. Đổi một bên trước khi dùng worker-media.</p></div>
+  <div class="note"><h3>MinIO đang tắt</h3><p>Khối minio trong main/docker-compose.yml bị comment. Ảnh chỉ lưu trên Google Drive, không qua S3 và không lưu xuống đĩa.</p></div>
+  <div class="note"><h3>DB dev chưa có bảng</h3><p>DB <code>crt</code> chưa chạy migration. Chạy <code>alembic upgrade head</code> trong main/ trước khi khởi động Main.</p></div>
+</div>
+</div>
+</section>
+
+</body>
+</html>

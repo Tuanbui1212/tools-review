@@ -14,6 +14,7 @@ dist/
 # Môi trường
 .env
 *.log
+logs/
 
 # Thư mục làm việc local của engine & storage
 client/app/engine/workspace/

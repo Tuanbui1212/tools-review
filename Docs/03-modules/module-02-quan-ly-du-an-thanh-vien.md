@@ -31,7 +31,7 @@ Quản lý các bộ truyện (Project) trong hệ thống, phân quyền vai tr
 | Người xem | Dự án được phép nhìn thấy |
 |---|---|
 | **`admin`** | Thấy toàn bộ dự án trong hệ thống |
-| **`root`** | Thấy các dự án mình tham gia + các dự án do `sub` của mình tạo |
+| **`root`** | Thấy các dự án mình tham gia + các dự án do `sub` của mình tạo (sub có `created_by` = root đó, D060) |
 | **`sub`** | Chỉ thấy các dự án mình là thành viên (`owner` hoặc `member`) |
 
 *Nguyên tắc ẩn:* Nếu user không có quyền truy cập vào một project cụ thể, API trả về `404 Not Found` (không trả về 403 để tránh lộ sự tồn tại của project).
@@ -90,7 +90,8 @@ Quản lý các bộ truyện (Project) trong hệ thống, phân quyền vai tr
 | `POST` | `/api/v1/projects` | Tạo project mới (người tạo tự thành owner) | Đã đăng nhập |
 | `GET` | `/api/v1/projects/{id}` | Chi tiết cấu hình project | Thành viên hoặc Admin/Root quản lý |
 | `PATCH` | `/api/v1/projects/{id}` | Cập nhật cấu hình project | Owner hoặc Member |
-| `DELETE` | `/api/v1/projects/{id}` | Xoá mềm project | Owner hoặc Admin/Root quản lý |
+| `DELETE` | `/api/v1/projects/{id}` | Xoá mềm (lưu trữ) project; sau đó project chỉ xem được (D061) | Owner hoặc Admin/Root quản lý |
+| `POST` | `/api/v1/projects/{id}/restore` | Khôi phục project đã lưu trữ (D061) | Owner hoặc Admin/Root quản lý |
 | `GET` | `/api/v1/projects/{id}/members` | Danh sách thành viên trong project | Thành viên project |
 | `POST` | `/api/v1/projects/{id}/invitations` | Mời thành viên mới tham gia | Owner hoặc Admin |
 | `DELETE` | `/api/v1/projects/{id}/members/{user_id}` | Xoá thành viên khỏi project | Owner hoặc Admin |

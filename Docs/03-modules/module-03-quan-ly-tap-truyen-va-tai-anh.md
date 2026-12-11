@@ -10,7 +10,7 @@
 
 | # | Vấn đề | Quyết định đã chốt | Chi tiết triển khai |
 |---|---|---|---|
-| **Q1** | **Nơi lưu file ảnh vật lý** | **Lưu tại ổ đĩa server** (Local Storage) | Lưu vào thư mục `main/storage/projects/{project_id}/chapters/{chapter_id}/pages/`, được mount volume Docker. Sang Module 04 mới chuyển sang MinIO. |
+| **Q1** | **Nơi lưu file ảnh vật lý** | **Lưu tại ổ đĩa server** (Local Storage) | Lưu vào thư mục `main/storage/projects/{project_id}/chapters/{chapter_id}/pages/`, được mount volume Docker. Sang Module 04 mới chuyển sang MinIO. **Đã thay bởi D073:** ảnh chỉ lưu trên Google Drive, không lưu xuống đĩa; `storage_dir` giữ mã thư mục Drive của chapter (`gdrive:<id>`). |
 | **Q2** | **Thêm ảnh & Sắp xếp** | **Mặc định thêm cuối + Kéo thả linh hoạt** | Ảnh mới tải lên tự động nối vào cuối danh sách trang. Cho phép kéo thả vào vị trí bất kỳ. Hỗ trợ cả **Xoá từng ảnh** và **Xoá tất cả ảnh** (xoá sạch làm lại). |
 | **Q3** | **Ảnh dài Webtoon** | **Chỉ lưu & Giữ nguyên ảnh gốc** | Không can thiệp cắt xén ảnh ở Module 03. Chỉ lưu trữ và hiển thị. Việc cắt panel sẽ kích hoạt qua nút trigger ở Module 05. |
 | **Q4** | **Trang trùng lặp (SHA-256)** | **Vẫn lưu & Hiện cảnh báo vàng** | Nếu 2 ảnh trùng mã băm SHA-256 (chọn nhầm file), hệ thống vẫn lưu đầy đủ nhưng gắn cờ cảnh báo trên Web để người dùng tự quyết định xoá hay giữ. |

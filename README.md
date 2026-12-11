@@ -34,7 +34,12 @@ python --version
 ```
 tools/
 ├── main/      Main: API (FastAPI) + PostgreSQL + Redis      → chạy bằng Docker
-├── worker/    Worker: xử lý task chạy nền (Celery)          → chạy bằng Docker, server riêng
+├── worker-panel/ Worker Panel: cắt khung tranh M05 (Celery, CPU)      → chạy bằng Docker
+├── worker-ocr/   Worker OCR: nhận diện lời thoại M06 (Celery, GPU)   → chạy bằng Docker
+├── worker-io/    Worker IO: xử lý file (Celery)                       → chạy bằng Docker
+├── worker-media/ Worker Media: dựng video (Celery)                    → chạy bằng Docker
+├── batch/     Batch dọn dẹp mỗi phút (project riêng): task kẹt, _trash Drive, ảnh mồ côi
+├── shared/    Package dùng chung crt_shared: kho Google Drive + đọc / ghi DB của pipeline (D075)
 ├── web/       Web giao diện (React + TypeScript)            → cd web && npm run dev
 └── Docs/      Tài liệu
 ```
@@ -108,17 +113,51 @@ npm run dev          # Web → http://localhost:3000
 
 Mở http://localhost:3000, đăng nhập bằng `admin` / `password` (hoặc tài khoản bạn tự tạo).
 
-### Bước 3 — Worker (chưa bắt buộc)
-
-Hiện chưa có chức năng nào cần Worker. Muốn chạy thử:
+### Bước 3 — Worker cắt khung + Worker OCR (bắt buộc cho M05, M06)
 
 ```powershell
-cd worker
-Copy-Item .env.example .env
+cd worker-panel
+docker compose up -d --build     # cắt khung tranh (M05), chỉ cần CPU, image ~1 GB
+
+cd ..\worker-ocr
+docker compose up -d --build     # OCR lời thoại (M06), cần GPU, image ~10 GB (lần build đầu khá lâu)
+```
+
+| Folder | Service Celery | Hàng đợi | Process | Việc |
+|---|---|---|---|---|
+| `worker-panel/` | `crt-worker-panel` | `panel_queue`, `panel_fast_queue` | `PANEL_CONCURRENCY` (mặc định 1) | Cắt khung cả chapter, cắt lại 1 trang |
+| `worker-ocr/` | `crt-worker-ocr` | `ocr_fast_queue`, `ocr_queue` | `OCR_CONCURRENCY` (mặc định 1) | OCR cả chapter, OCR vùng khoanh tay, đọc lại 1 khung / 1 trang |
+
+- Số process chỉnh trong `.env` của từng worker (D078), rồi `docker compose up -d`. Mỗi process
+  chạy 1 task; worker-panel không nên vượt số nhân CPU; worker-ocr mỗi process nạp riêng 1 bộ
+  model (~760 MB RAM + VRAM), card 4 GB nên để 1.
+
+- Máy không có GPU: xoá khối `deploy` trong `worker-ocr/docker-compose.yml`, OCR tự chạy bằng CPU.
+- Main **chỉ gửi ID** (task, chapter, trang, khung) qua Redis. Worker **tự** đọc / ghi PostgreSQL
+  (đường dẫn ảnh, panel, lời thoại, tiến độ task) và **tự** tải / lưu ảnh trên Google Drive (D075),
+  không gọi API Main. Code dùng chung nằm ở `shared/` (`crt_shared`).
+- Trước khi bật worker: chép `worker-panel/.env.example` (và `worker-ocr/.env.example`) thành `.env`,
+  điền **cùng** bộ khoá `GOOGLE_DRIVE_*` với `main/.env`. Địa chỉ DB / Redis tự lấy theo `MAIN_HOST`
+  (mặc định máy đang chạy Main), cổng 5432 của PostgreSQL phải mở cho máy worker.
+
+Khi Worker chạy, `/api/health` của Main sẽ báo `"worker": true`.
+
+### Bước 4 — Batch dọn dẹp (process riêng, không nằm trong Main)
+
+```bash
+cd batch
+copy .env.example .env           # điền CÙNG bộ khoá GOOGLE_DRIVE_* với main/.env
 docker compose up -d --build
 ```
 
-Khi Worker chạy, `/api/health` của Main sẽ báo `"worker": true`.
+Mỗi phút batch làm các việc sau:
+
+- dọn task kẹt;
+- xoá hẳn ảnh đã nằm trong `_trash` trên Google Drive quá 7 ngày;
+- xoá hẳn chapter / dự án đã xoá quá 7 ngày;
+- chuyển ảnh mồ côi vào `_trash`.
+
+Ảnh chỉ lưu trên Google Drive (D073), máy chủ không có thư mục storage. Batch là project riêng (`batch/app`, image ~500 MB), tự đọc / ghi PostgreSQL + Drive bằng `shared/` giống worker, cấu hình ở `batch/.env`. Chi tiết: `batch/README.md`, D074, D077.
 
 ---
 
@@ -165,6 +204,7 @@ Cần PostgreSQL đang chạy (Bước 1). Test tự tạo database riêng `crt_
 ```powershell
 cd main
 python -m venv .venv                                  # lần đầu
+.venv\Scripts\python -m pip install -e ..\shared       # package dùng chung (D075), lần đầu
 .venv\Scripts\python -m pip install -e ".[dev]"       # lần đầu, hoặc khi có thư viện mới
 .venv\Scripts\python -m pytest
 .venv\Scripts\ruff check .
@@ -172,21 +212,21 @@ python -m venv .venv                                  # lần đầu
 
 Không có PostgreSQL thì các test cần DB sẽ báo `skipped` thay vì lỗi.
 
-### Backend — Worker
+### Backend — Worker Panel / Worker OCR
+
+Test chạy trong image của từng worker (image đã cài sẵn `shared/`):
 
 ```powershell
-cd worker
-python -m venv .venv
-.venv\Scripts\python -m pip install -e ".[dev]"
-.venv\Scripts\python -m pytest
+docker run --rm -v "${PWD}\worker-panel:/src:ro" crt-worker-panel:latest sh -c "pip install -q pytest; cp -r /src /w && cd /w && python -m pytest -q tests"
+docker run --rm -v "${PWD}\worker-ocr:/src:ro" crt-worker-ocr:latest sh -c "pip install -q pytest; cp -r /src /w && cd /w && python -m pytest -q tests"
 ```
 
 ### Giao diện
 
 ```powershell
-cd client
+cd web
 npm run typecheck    # kiểm tra lỗi TypeScript
-npm run build        # build thử Web và App
+npm run build        # build thử Web
 ```
 
 ---

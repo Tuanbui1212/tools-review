@@ -1,8 +1,8 @@
 # Module 06: Nhận diện Lời thoại & OCR (Speech Bubble Detection & Text OCR)
 
-> **Trạng thái:** 📋 **THIẾT KẾ KIẾN TRÚC & CHUẨN BỊ TRIỂN KHAI**  
+> **Trạng thái:** 🔨 **ĐANG CODE** — đã chốt model OCR chạy trên máy (2026-11-18, xem Q1/Q2 và mục 7)  
 > **Công đoạn Pipeline:** S4 (Bóc tách bong bóng thoại & Nhận diện văn bản OCR)  
-> **Phạm vi:** Worker AI (`worker-ai/`) + Main Backend API (`main/`) + Giao diện Web Dialogue Studio (`web/`)  
+> **Phạm vi:** Worker OCR (`worker-ocr/`) + Main Backend API (`main/`) + Giao diện Web Dialogue Studio (`web/`)  
 > **Đầu vào:** Các mảnh ảnh panel đã được cắt chuẩn hóa từ **Module 05**  
 > **Đầu ra:** Dữ liệu lời thoại có toạ độ, phân loại (`speech`, `thought`, `narration`, `sfx`) và nội dung chữ chuẩn hóa để phục vụ **Module 07** (Gán nhân vật) và **Module 08** (Sinh kịch bản TTS).
 
@@ -12,8 +12,8 @@
 
 | # | Vấn đề kỹ thuật | Giải pháp tối ưu được lựa chọn | Lý do & Lợi ích |
 |---|---|---|---|
-| **Q1** | **Mô hình phát hiện bong bóng thoại (Bubble Detection)** | **`comic-text-detector` / YOLOv8-oriented text detection** | • Tối ưu riêng cho truyện tranh (Manga, Manhwa, Comic).<br>• Phát hiện cực nhạy cả bong bóng thoại oval, bong bóng đám mây, khung chữ nhật lẫn chữ tràn nền không viền.<br>• Chạy nhanh trên CPU lẫn GPU (~80–120ms / panel). |
-| **Q2** | **Bộ máy nhận diện chữ (OCR Engine) đa ngôn ngữ** | **Kiến trúc Hybrid đa engine:**<br>• **Manga tiếng Nhật (`ja`):** `manga-ocr` (ViT + RoBERTa)<br>• **Tiếng Hàn (`ko`), Trung (`zh`), Anh (`en`), Việt (`vi`):** `PaddleOCR v4`<br>• **Fallback Cloud AI:** `Gemini 1.5 Flash` / `Google Cloud Vision` | • `manga-ocr` là chuẩn vàng hiện nay cho Manga Nhật: đọc hoàn hảo chữ viết dọc, font uốn lượn, Furigana nhỏ li ti.<br>• `PaddleOCR` siêu nhẹ, đọc rất chuẩn tiếng Trung, Hàn, Anh, Việt.<br>• Tuỳ chọn Cloud Fallback giúp người dùng máy yếu không cần tải model nặng. |
+| **Q1** | **Mô hình phát hiện vùng chữ (Text Detection)** | **RapidOCR — bản ONNX của PaddleOCR PP-OCRv4 det**, sau đó gom các dòng chữ sát nhau thành 1 bong bóng | • Phát hiện từng **dòng chữ** thay vì contour ảnh (contour cũ bắt nhầm nhà cửa, đám đông → sinh rác).<br>• Model ~5 MB, chạy ONNX, không cần cài PaddlePaddle.<br>• Dùng được cho mọi ngôn ngữ. |
+| **Q2** | **Bộ máy đọc chữ (OCR Engine) — chạy trên máy, không dùng cloud** | • **Tiếng Việt / Anh (`vi`, `en`):** **VietOCR** `vgg_transformer` (PyTorch, chạy **GPU** NVIDIA, tự lùi về CPU nếu không có GPU)<br>• **Ngôn ngữ khác / dự phòng:** Tesseract (1 lần PSM 6, có nhị phân hoá Otsu)<br>• Không dùng: manga-ocr, PaddleOCR rec, Gemini (chưa cần — dự án dùng truyện đã dịch tiếng Việt) | • Đo trên chapter 7 (30 panel): VietOCR đọc đúng phần lớn câu thoại, Tesseract hầu như chỉ ra rác.<br>• Nhanh hơn ~10 lần (0,84 s/panel so với 8,5 s/panel).<br>• GPU và CPU cho kết quả **giống hệt** (30/30 panel); chủ dự án chốt chạy GPU. |
 | **Q3** | **Thứ tự đọc các câu thoại trong cùng 1 panel (Reading Order)** | **Sắp xếp tự động theo hướng đọc cấu hình của Dự án (`reading_direction`)** | • **Manga (`rtl`):** Từ Trên xuống Dưới, cùng hàng thì Phải sang Trái.<br>• **Comic / Manhua (`ltr`):** Từ Trên xuống Dưới, cùng hàng thì Trái sang Phải.<br>• **Webtoon (`vertical`):** Theo trục dọc Y từ Trên xuống Dưới.<br>• Đảm bảo hội thoại giữa 2 nhân vật luôn đúng trình tự tự nhiên. |
 | **Q4** | **Phân loại loại văn bản (Text Classification)** | **Phân tách 4 loại:**<br>1. `speech`: Thoại phát ra tiếng (bong bóng tròn/oval có đuôi)<br>2. `thought`: Suy nghĩ nội tâm (bong bóng đám mây, nét đứt)<br>3. `narration`: Dẫn truyện (hộp chữ nhật vuông ở góc)<br>4. `sfx`: Âm thanh tượng thanh (chữ hiệu ứng vẽ tay BÙM, KENG...) | Giúp các module sau:<br>• Dẫn truyện $\rightarrow$ TTS đọc giọng truyền cảm, khách quan.<br>• Suy nghĩ $\rightarrow$ TTS đọc giọng trầm/thì thầm.<br>• SFX $\rightarrow$ Có thể tắt đọc để tránh làm loãng video, hoặc gán hiệu ứng âm thanh (Audio FX). |
 | **Q5** | **Xử lý sai chính tả tên riêng & thuật ngữ (Glossary)** | **Bộ từ điển thuật ngữ tự động (Project Glossary Replacement)** | Lưu danh sách từ khoá cố định theo bộ truyện (Tên nhân vật, chiêu thức, địa danh). Sau khi OCR xong, tự động chạy qua bộ lọc Regex/Fuzzy Matching để tự động sửa chính tả tên riêng (ví dụ `Ka-ka-ro-to` $\rightarrow$ `Kakarot`). |
@@ -21,23 +21,94 @@
 
 ---
 
-## 2. Kiến trúc Luồng Dữ liệu (Data Flow)
+## 2. Toàn bộ Luồng Xử lý Hệ thống (End-to-End Workflow)
 
+### 2.1. Sơ đồ Tuần tự (Sequence Diagram)
+```mermaid
+sequenceDiagram
+    autonumber
+    actor User as 👤 Người dùng (Web)
+    participant Web as 🖥️ Web Client (Dialogue Studio)
+    participant Main as 🧠 Main API (FastAPI)
+    participant Redis as ⚡ Redis Broker / PubSub
+    participant Worker as 🤖 Worker OCR (Celery OCR)
+    participant DB as 🗄️ PostgreSQL (panel_dialogues)
+
+    %% Giai đoạn 1: Kích hoạt Task
+    rect rgb(20, 30, 45)
+    Note over User,DB: Giai đoạn 1: Khởi động tác vụ nhận diện lời thoại
+    User->>Web: Bấm "Nhận diện lời thoại (OCR)" trên Chapter Studio
+    Web->>Main: POST /api/v1/chapters/{chapter_id}/extract-dialogues
+    Main->>DB: Tạo bản ghi pipeline_tasks (status="pending", task_type="ai.extract_dialogues")
+    Main->>Redis: Đẩy task vào ocr_queue
+    Main-->>Web: Trả về task_id (202 Accepted)
+    Web->>Main: Mở kết nối WebSocket (/api/v1/ws/tasks/{task_id})
+    end
+
+    %% Giai đoạn 2: Worker OCR xử lý tuần tự (Ping - Pong)
+    rect rgb(25, 40, 30)
+    Note over Worker,DB: Giai đoạn 2: Worker OCR xử lý & Báo tiến độ hai chiều (Ping - Pong)
+    Worker->>Redis: Worker OCR kéo task từ ocr_queue
+    Worker->>Main: GET /api/v1/internal/chapters/{chapter_id}/panels (Lấy danh sách M panels)
+    Worker->>Main: GET /api/v1/internal/projects/{project_id}/glossary (Lấy từ điển tên riêng/thuật ngữ)
+
+    loop Duyệt tuần tự từng Panel (1 -> M)
+        Worker->>Main: GET /api/v1/panels/{panel_id}/file (Tải ảnh crop của Panel)
+        Worker->>Worker: RapidOCR (PP-OCRv4 det) phát hiện dòng chữ → gom thành bong bóng & phân loại (speech/narration)
+        Worker->>Worker: Sắp xếp thứ tự đọc (dialogue_order) theo reading_direction (rtl/ltr/vertical)
+        
+        loop Duyệt từng Bong bóng thoại trong Panel
+            Worker->>Worker: Đọc chữ bằng VietOCR (vi/en, GPU) hoặc Tesseract (ngôn ngữ khác)
+            Worker->>Worker: So khớp Glossary Regex/Fuzzy Matching để chuẩn hóa tên riêng
+        end
+
+        Worker->>Main: PATCH /api/v1/internal/tasks/{task_id}/progress (% = i/M * 100)
+        Main->>DB: Cập nhật progress & stage_message vào PostgreSQL
+        Main-->>Web: Đẩy % tiến độ Real-time qua WebSocket (Thanh tiến độ nhảy số)
+    end
+    end
+
+    %% Giai đoạn 3: Lưu trữ dữ liệu & Báo hoàn tất
+    rect rgb(40, 30, 20)
+    Note over Worker,Web: Giai đoạn 3: Lưu trữ CSDL & Thông báo hoàn thành
+    Worker->>Main: POST /api/v1/internal/chapters/{chapter_id}/dialogues/batch (Gửi toàn bộ danh sách thoại)
+    Main->>DB: Lưu các bản ghi vào bảng panel_dialogues & liên kết chapter_panel_id
+    Worker->>Main: PATCH /api/v1/internal/tasks/{task_id}/progress (progress=100, status="completed")
+    Main->>DB: Cập nhật task status = "completed"
+    Main-->>Web: Gửi thông báo WebSocket "Hoàn tất nhận diện 100%"
+    Web-->>User: Hiển thị Toast thành công & Tự động load dữ liệu lên Dialogue Studio
+    end
+
+    %% Giai đoạn 4: Biên tập & Kiểm duyệt trên Web
+    rect rgb(35, 25, 45)
+    Note over User,DB: Giai đoạn 4: Người dùng đối chiếu Side-by-Side & Biên tập thoại
+    Web->>Main: GET /api/v1/chapters/{chapter_id}/panels/{panel_id}/dialogues
+    Main->>DB: Truy vấn danh sách thoại theo panel
+    Main-->>Web: Trả về JSON danh sách thoại & toạ độ bboxes
+    Web-->>User: Hiển thị giao diện 2 cột: Ảnh Panel có Bounding Box màu + Danh sách text #1, #2, #3
+    User->>Web: Click chọn bbox / sửa text / vẽ thêm bubble bị sót / bấm "Lưu lời thoại"
+    Web->>Main: PUT /api/v1/panels/{panel_id}/dialogues (Lưu danh sách thoại đã sửa)
+    Main->>DB: Cập nhật bảng panel_dialogues (clean_text, kind, bbox)
+    Main-->>Web: Phản hồi 200 OK (Sẵn sàng cho Module 07 - Gán nhân vật)
+    end
 ```
-[Web Client] ──(1) Bấm "Nhận diện lời thoại (OCR)"──> [Main API] ──(2) Tạo PipelineTask (ai_queue)──> [Redis Broker]
-                                                                                                               │
-[Web Client] <──(5) WebSocket báo tiến độ % <── [Redis Pub/Sub] <──(4) Báo % tiến độ ──────────────────── [worker-ai]
-                                                                                                               │ 
-                                                                    (3) Đọc ảnh panel từ đĩa ───────────────┘
-                                                                        ▼
-                                                                 [1. Text Detection] (Tìm toạ độ bong bóng)
-                                                                        ▼
-                                                                 [2. OCR Engine] (manga-ocr / PaddleOCR)
-                                                                        ▼
-                                                                 [3. Glossary Matching] (Sửa tên riêng)
-                                                                        ▼
-[Web Client] <──(7) Đối chiếu & Chỉnh sửa thoại ── [Main API] <──(6) Ghi danh sách thoại vào CSDL `panel_dialogues`
-```
+
+### 2.2. Chi tiết Cơ chế Giao tiếp 2 chiều (Ping - Pong Real-time)
+* **Chiều đi (Main $\rightarrow$ Worker OCR):** 
+  * Main đóng gói metadata chapter và đẩy task qua **Redis** (`ocr_queue`).
+* **Chiều về (Worker OCR $\rightarrow$ Main):** 
+  * Cứ phân tích và OCR xong 1 panel ảnh, Worker OCR dùng HTTP Client (`MainClient`) gọi ngược về Main API:
+    `PATCH /api/v1/internal/tasks/{task_id}/progress` kèm payload:
+    ```json
+    {
+      "progress": 35,
+      "stage_message": "Đang nhận diện lời thoại Panel 7/20...",
+      "status": "processing"
+    }
+    ```
+* **Chiều lên Web (Main $\rightarrow$ Web Client):**
+  * Main nhận request cập nhật từ Worker $\rightarrow$ cập nhật ngay vào **PostgreSQL** và đẩy trực tiếp sự kiện qua **WebSocket** (`/api/v1/ws/tasks/{task_id}`) tới trình duyệt Web.
+  * Thanh Progress Bar trên giao diện Web nhảy số theo thời gian thực mà người dùng không cần reload trang.
 
 ---
 
@@ -73,7 +144,7 @@ CREATE TABLE panel_dialogues (
     
     -- Độ tin cậy & Nguồn nhận diện
     ocr_confidence REAL DEFAULT 1.0,            -- Điểm tin cậy (0.0 -> 1.0)
-    ocr_engine VARCHAR(64) DEFAULT 'ai',        -- 'manga-ocr' | 'paddleocr' | 'gemini' | 'manual'
+    ocr_engine VARCHAR(64) DEFAULT 'ai',        -- 'vietocr' | 'tesseract' | 'manual'
     
     created_at TIMESTAMPTZ DEFAULT NOW(),
     updated_at TIMESTAMPTZ DEFAULT NOW()
@@ -111,7 +182,7 @@ CREATE INDEX ix_project_glossaries_project ON project_glossaries(project_id);
 
 ### 4.1. Điều phối tác vụ OCR (AI Pipeline)
 * `POST /api/v1/chapters/{chapter_id}/extract-dialogues`  
-  * Đẩy task `ai.extract_dialogues` vào hàng đợi `ai_queue` của Celery.
+  * Đẩy task `ai.extract_dialogues` vào hàng đợi `ocr_queue` của Celery.
   * Nhận diện toàn bộ bong bóng thoại cho tất cả panel trong chapter.
   * Trả về `task_id` phục vụ WebSocket tiến độ thời gian thực.
 * `POST /api/v1/panels/{panel_id}/extract-dialogues`  
@@ -186,9 +257,9 @@ Giao diện sẽ được tích hợp thành **Tab thứ 3: "Biên tập lời t
    * Viết migration Alembic tạo bảng `panel_dialogues` và `project_glossaries`.
    * Định nghĩa model SQLAlchemy và Pydantic schemas.
    * Tạo Repository & Service cho `dialogue_service.py` và `glossary_service.py`.
-2. **Bước 2 (Worker AI Task):**
-   * Tích hợp thư viện text detection (`comic-text-detector` / `paddleocr`) trong `worker-ai`.
-   * Tích hợp OCR engine (hỗ trợ `manga-ocr` cho tiếng Nhật và `PaddleOCR` cho tiếng Trung/Hàn/Anh/Việt).
+2. **Bước 2 (Worker OCR Task):**
+   * Tích hợp RapidOCR (PP-OCRv4 det, ONNX) để phát hiện dòng chữ trong `worker-ocr`.
+   * Tích hợp VietOCR (tiếng Việt/Anh, GPU) và giữ Tesseract làm dự phòng.
    * Viết Celery task `ai.extract_dialogues` báo tiến độ % qua Redis.
 3. **Bước 3 (Giao diện Web Frontend):**
    * Xây dựng API client và React Query hooks cho dialogues.
@@ -198,3 +269,30 @@ Giao diện sẽ được tích hợp thành **Tab thứ 3: "Biên tập lời t
 4. **Bước 4 (Nghiệm thu & Đóng gói):**
    * Kiểm thử độ chính xác OCR trên các bộ truyện mẫu (Manga Nhật, Manhwa Hàn, Manhua Trung).
    * Kiểm thử khả năng sửa tay, thêm thoại mới, đổi loại thoại và lưu DB an toàn.
+
+---
+
+## 7. Kết quả thử model & tham số đã chốt (2026-11-18)
+
+**Bộ thử:** 30 panel lấy đều trên chapter 7 (truyện đã dịch tiếng Việt), GPU RTX 3050 Laptop 4 GB.
+
+| Tiêu chí | Tesseract (bản cũ) | RapidOCR + VietOCR (đã chốt) |
+|---|---|---|
+| Thời gian trung bình / panel | 8,51 s | 0,75–1,1 s (GPU) · 0,90 s (CPU) |
+| Chất lượng | Hầu hết ra rác hoặc rỗng, chữ bị lặp | Đọc đúng phần lớn câu; còn sai dấu ở một số chữ in hoa (`LẤM`/`LẮM`, `SÊ`/`SẼ`) |
+| GPU so với CPU | — | Kết quả giống hệt 30/30 panel |
+
+**Tham số lọc rác** (đặt qua biến môi trường của worker):
+
+| Biến | Mặc định | Ý nghĩa |
+|---|---|---|
+| `OCR_LINE_MIN_PROB` | 0,35 | Bỏ dòng có độ tin cậy VietOCR thấp hơn mức này |
+| `OCR_BUBBLE_MIN_PROB` | 0,65 | Bỏ bong bóng có độ tin cậy trung bình thấp hơn; dòng ngắn (≤ 2 chữ cái) cũng phải đạt mức này. Trên chapter 7: rác ≤ 0,61, chữ thật ≥ 0,73 |
+| `OCR_DEVICE` | `auto` | `auto` / `cuda` / `cpu` |
+| `OCR_PRELOAD` | `1` (trong compose) | Nạp sẵn model khi process worker khởi động |
+
+**Vận hành:**
+- Task người dùng đang chờ trên Web (OCR vùng khoanh tay, quét lại 1 panel / 1 trang) đi hàng đợi riêng `ocr_fast_queue`. Từ D078 cùng 1 process `worker-ocr` nghe `ocr_fast_queue,ocr_queue`: việc nhanh được lấy trước khi process rảnh, nhưng phải chờ task OCR cả chapter đang chạy xong (tăng `OCR_CONCURRENCY` nếu GPU đủ VRAM). Main chờ tối đa 60 s.
+- Phân loại: chữ nằm trên nền tối → `narration`, còn lại → `speech`. `thought` để người dùng tự chỉnh. `sfx` mặc định bỏ qua (chữ vẽ tay đọc kém).
+- Web đánh dấu **"Cần xem lại"** khi độ tin cậy < 0,80.
+- Image worker-ocr bản GPU khoảng 9–10 GB (PyTorch CUDA); trọng số VietOCR được đóng gói sẵn trong image.

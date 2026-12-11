@@ -11,7 +11,9 @@
 | **6379** | `redis` — Redis 7.4 | Main server | `main/` | Hàng đợi task (Celery broker), kết quả task |
 | **9000** | `minio` — kho file, API S3 | Main server | `main/` | Lưu file dùng chung (ảnh, audio, video) ⚠️ |
 | **9001** | `minio` — trang quản trị | Main server | `main/` | Xem / quản lý file bằng trình duyệt ⚠️ |
-| **8100** | `worker-api` — Worker API (FastAPI) | Worker server | `worker/` | Health của worker. Swagger: `/docs` |
+| **8100** | `worker-api` — Worker API (FastAPI) | Worker server | `worker-io/`, `worker-media/` | Health của worker. Swagger: `/docs` |
+| **8102** | `worker-ocr-api` — Worker OCR API | Worker server (GPU) | `worker-ocr/` | Health worker OCR lời thoại (M06). Celery: `worker-ocr` (`ocr_fast_queue`, `ocr_queue`, `OCR_CONCURRENCY` process, D078) |
+| **8103** | `worker-panel-api` — Worker Panel API | Worker server (CPU) | `worker-panel/` | Health worker cắt khung (M05). Celery: `worker-panel` (`panel_queue`, `panel_fast_queue`) |
 | **5555** | `flower` — Flower | Worker server | `worker/` | Theo dõi job Celery |
 | — | `celery-worker`, `celery-beat` | Worker server | `worker/` | Không mở port; nhận task qua Redis (6379) |
 | **3000** | Web (Vite dev server) | Máy dev | `client/web/` | Giao diện Web quản lý |
