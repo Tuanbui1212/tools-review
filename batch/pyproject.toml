@@ -1,0 +1,42 @@
+[project]
+name = "comic-review-batch"
+version = "0.1.0"
+description = "Batch dọn dẹp: task kẹt, _trash trên Google Drive, bản ghi xoá mềm quá hạn, file mồ côi"
+requires-python = ">=3.12"
+dependencies = [
+    # Package dùng chung ../shared (DB + Google Drive + logic dọn, D075 / D077):
+    # cài trước bằng pip install -e ../shared
+    "crt-shared",
+    "sqlalchemy>=2.0,<3",
+    "psycopg[binary]>=3.2,<4",
+    "pydantic-settings>=2.6,<3",
+    # Gửi lệnh dừng (revoke) cho worker qua Redis broker của Celery
+    "celery>=5.4,<6",
+    "redis>=6.1,<7",
+    "packaging>=24.0",
+    "google-api-python-client>=2.150,<3",
+    "google-auth>=2.36,<3",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.3,<9",
+    "ruff>=0.8,<1",
+]
+
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["app"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

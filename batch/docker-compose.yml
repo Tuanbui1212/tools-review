@@ -1,0 +1,42 @@
+# Batch dọn dẹp (D074, D077): project RIÊNG, tách khỏi API Main. Mỗi phút 1 lượt:
+#   1. dọn task kẹt / quá giờ / mất worker (D072)
+#   2. xoá HẲN file / thư mục nằm trong _trash trên Google Drive quá TRASH_RETENTION_DAYS ngày
+#   3. xoá hẳn khỏi DB chapter / dự án đã xoá mềm quá TRASH_RETENTION_DAYS ngày
+#   4. dò file mồ côi trên Drive (không DB nào trỏ tới) -> _trash
+# Tự đọc / ghi PostgreSQL + Google Drive bằng ../shared (crt_shared), giống worker (D075).
+# Cần PostgreSQL + Redis của Main đang chạy và khoá Google Drive trong batch/.env.
+# Chạy 2 bản cùng lúc vẫn an toàn: chỉ 1 bản giữ khoá leader làm việc, bản kia chờ thay.
+name: crt-batch
+
+services:
+  batch:
+    container_name: crt-batch
+    # Log console Docker: tối đa 3 file x 10 MB / container (không phình ổ đĩa)
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    build:
+      context: ..
+      dockerfile: batch/Dockerfile
+    image: crt-batch:latest
+    restart: unless-stopped
+    # Dừng: làm nốt lượt đang chạy rồi thoát
+    stop_grace_period: 1m
+    # Khoá Google Drive, TRASH_RETENTION_DAYS... (xem .env.example)
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      # Chỉ đổi địa chỉ PostgreSQL / Redis: từ container batch đi tới máy chạy Main
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-crt}:${POSTGRES_PASSWORD:-crt}@${MAIN_HOST:-host.docker.internal}:5432/${POSTGRES_DB:-crt}
+      REDIS_URL: redis://${MAIN_HOST:-host.docker.internal}:6379/0
+      # Log file: logs/batch-YYYY-MM-DD.log
+      LOG_DIR: /srv/batch/logs
+    volumes:
+      - ./logs:/srv/batch/logs
+      # Sửa code ../shared không cần build lại image
+      - ../shared/crt_shared:/srv/shared/crt_shared
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
