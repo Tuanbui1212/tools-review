@@ -1,0 +1,93 @@
+# Worker OCR (M06): nhận diện bong bóng thoại + đọc chữ (RapidOCR + VietOCR, chạy GPU)
+name: crt-worker-ocr
+
+x-worker-ocr-env: &worker-ocr-env
+  WORKER_NAME: worker-ocr
+  APP_NAME: Comic Review Worker OCR
+  REDIS_URL: redis://${MAIN_HOST:-host.docker.internal}:6379/0
+  # D075: worker tự đọc / ghi PostgreSQL + Google Drive (không qua API Main).
+  # Khoá Google Drive (GOOGLE_DRIVE_*) lấy từ .env của worker (xem .env.example).
+  DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-crt}:${POSTGRES_PASSWORD:-crt}@${MAIN_HOST:-host.docker.internal}:5432/${POSTGRES_DB:-crt}
+  STORAGE_BACKEND: ${STORAGE_BACKEND:-google_drive}
+  # auto = dùng GPU nếu container được cấp GPU, không thì CPU
+  OCR_DEVICE: ${OCR_DEVICE:-auto}
+  # Log file: logs/<LOG_PREFIX>-YYYY-MM-DD.log (giữ 14 ngày), mỗi service 1 tên riêng
+  LOG_DIR: /srv/worker-ocr/logs
+  LOG_LEVEL: ${LOG_LEVEL:-INFO}
+  LOG_RETENTION_DAYS: ${LOG_RETENTION_DAYS:-14}
+
+# Cấp GPU NVIDIA cho container (cần Docker Desktop + WSL2 + driver NVIDIA).
+# Máy không có GPU: xoá khối deploy này, OCR tự chạy CPU (chậm hơn không đáng kể).
+x-gpu: &gpu
+  deploy:
+    resources:
+      reservations:
+        devices:
+          - driver: nvidia
+            count: all
+            capabilities: [gpu]
+
+services:
+  worker-ocr-api:
+    container_name: crt-worker-ocr-api
+    restart: unless-stopped
+    # Log console Docker: tối đa 3 file x 10 MB / container (không phình ổ đĩa)
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    build:
+      context: ..
+      dockerfile: worker-ocr/Dockerfile
+    env_file:
+      - path: .env
+        required: false
+    image: crt-worker-ocr:latest
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8102 --reload
+    environment:
+      <<: *worker-ocr-env
+      LOG_PREFIX: worker-ocr-api
+    volumes:
+      - ./app:/srv/worker-ocr/app
+      - ../shared/crt_shared:/srv/shared/crt_shared
+      - ./logs:/srv/worker-ocr/logs
+    ports:
+      - "8102:8102"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
+  # 1 process duy nhất nhận cả 2 hàng đợi (1 bộ model trên GPU, tiết kiệm RAM / VRAM):
+  # - ocr_queue: OCR cả chapter (chạy nền);
+  # - ocr_fast_queue: OCR vùng khoanh tay, đọc lại 1 khung / 1 trang (người dùng đang chờ).
+  # Đang OCR cả chapter thì yêu cầu nhanh phải chờ task hiện tại xong (chậm hơn, không lỗi).
+  worker-ocr:
+    container_name: crt-worker-ocr
+    restart: unless-stopped
+    # Log console Docker: tối đa 3 file x 10 MB / container (không phình ổ đĩa)
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    build:
+      context: ..
+      dockerfile: worker-ocr/Dockerfile
+    env_file:
+      - path: .env
+        required: false
+    image: crt-worker-ocr:latest
+    <<: *gpu
+    # Khi dừng / khởi động lại: chờ task đang chạy xong (Celery warm shutdown)
+    stop_grace_period: 3m
+    command: celery -A app.tasks.celery_app worker -Q ocr_fast_queue,ocr_queue -c ${OCR_CONCURRENCY:-1} -n worker_ocr@%h -l info
+    environment:
+      <<: *worker-ocr-env
+      OCR_PRELOAD: "1"
+      LOG_PREFIX: worker-ocr
+    volumes:
+      - ./app:/srv/worker-ocr/app
+      - ../shared/crt_shared:/srv/shared/crt_shared
+      - ./logs:/srv/worker-ocr/logs
+    extra_hosts:
+      - "host.docker.internal:host-gateway"

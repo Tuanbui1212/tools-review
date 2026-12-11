@@ -1,0 +1,76 @@
+# Worker Panel (M05): cắt khung tranh. Chỉ cần CPU, chạy được trên máy không có GPU.
+name: crt-worker-panel
+
+x-worker-panel-env: &worker-panel-env
+  WORKER_NAME: worker-panel
+  APP_NAME: Comic Review Worker Panel
+  REDIS_URL: redis://${MAIN_HOST:-host.docker.internal}:6379/0
+  # D075: worker tự đọc / ghi PostgreSQL + Google Drive (không qua API Main).
+  # Khoá Google Drive (GOOGLE_DRIVE_*) lấy từ .env của worker (xem .env.example).
+  DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-crt}:${POSTGRES_PASSWORD:-crt}@${MAIN_HOST:-host.docker.internal}:5432/${POSTGRES_DB:-crt}
+  STORAGE_BACKEND: ${STORAGE_BACKEND:-google_drive}
+  # Log file: logs/<LOG_PREFIX>-YYYY-MM-DD.log (giữ 14 ngày), mỗi service 1 tên riêng
+  LOG_DIR: /srv/worker-panel/logs
+  LOG_LEVEL: ${LOG_LEVEL:-INFO}
+  LOG_RETENTION_DAYS: ${LOG_RETENTION_DAYS:-14}
+
+services:
+  worker-panel-api:
+    container_name: crt-worker-panel-api
+    restart: unless-stopped
+    # Log console Docker: tối đa 3 file x 10 MB / container (không phình ổ đĩa)
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    build:
+      context: ..
+      dockerfile: worker-panel/Dockerfile
+    env_file:
+      - path: .env
+        required: false
+    image: crt-worker-panel:latest
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8103 --reload
+    environment:
+      <<: *worker-panel-env
+      LOG_PREFIX: worker-panel-api
+    volumes:
+      - ./app:/srv/worker-panel/app
+      - ../shared/crt_shared:/srv/shared/crt_shared
+      - ./logs:/srv/worker-panel/logs
+    ports:
+      - "8103:8103"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
+  # panel_queue: cắt cả chapter (chạy nền) | panel_fast_queue: cắt lại 1 trang (người dùng đang chờ)
+  # 1 process: cắt khung lần lượt từng việc (mỗi chapter khoảng 20 giây)
+  worker-panel:
+    container_name: crt-worker-panel
+    restart: unless-stopped
+    # Log console Docker: tối đa 3 file x 10 MB / container (không phình ổ đĩa)
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    build:
+      context: ..
+      dockerfile: worker-panel/Dockerfile
+    env_file:
+      - path: .env
+        required: false
+    image: crt-worker-panel:latest
+    # Khi dừng / khởi động lại: chờ task đang chạy xong (Celery warm shutdown)
+    stop_grace_period: 2m
+    command: celery -A app.tasks.celery_app worker -Q panel_queue,panel_fast_queue -c ${PANEL_CONCURRENCY:-1} -n worker_panel@%h -l info
+    environment:
+      <<: *worker-panel-env
+      LOG_PREFIX: worker-panel
+    volumes:
+      - ./app:/srv/worker-panel/app
+      - ../shared/crt_shared:/srv/shared/crt_shared
+      - ./logs:/srv/worker-panel/logs
+    extra_hosts:
+      - "host.docker.internal:host-gateway"

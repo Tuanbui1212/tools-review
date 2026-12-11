@@ -3,27 +3,57 @@ name: crt-worker-io
 
 services:
   worker-io-api:
-    build: .
+    container_name: crt-worker-io-api
+    restart: unless-stopped
+    # Log console Docker: tối đa 3 file x 10 MB / container (không phình ổ đĩa)
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    build:
+      context: ..
+      dockerfile: worker-io/Dockerfile
+    env_file:
+      - path: .env
+        required: false
     command: uvicorn app.main:app --host 0.0.0.0 --port 8101 --reload
     environment:
-      WORKER_NAME: worker-io-1
+      WORKER_NAME: worker-io
       REDIS_URL: redis://${MAIN_HOST:-host.docker.internal}:6379/0
-      MAIN_API_URL: http://${MAIN_HOST:-host.docker.internal}:8000
+      # D075: tự đọc / ghi PostgreSQL + Google Drive (khoá GOOGLE_DRIVE_* trong .env)
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-crt}:${POSTGRES_PASSWORD:-crt}@${MAIN_HOST:-host.docker.internal}:5432/${POSTGRES_DB:-crt}
     volumes:
       - ./app:/srv/worker-io/app
+      - ../shared/crt_shared:/srv/shared/crt_shared
     ports:
       - "8101:8101"
     extra_hosts:
       - "host.docker.internal:host-gateway"
 
   worker-io-celery:
-    build: .
-    command: celery -A app.tasks.celery_app worker -Q io_queue -c 8 -n worker_io@%h -l info
+    container_name: crt-worker-io
+    restart: unless-stopped
+    # Log console Docker: tối đa 3 file x 10 MB / container (không phình ổ đĩa)
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    build:
+      context: ..
+      dockerfile: worker-io/Dockerfile
+    env_file:
+      - path: .env
+        required: false
+    command: celery -A app.tasks.celery_app worker -Q io_queue -c ${IO_CONCURRENCY:-1} -n worker_io@%h -l info
     environment:
-      WORKER_NAME: worker-io-1
+      WORKER_NAME: worker-io
       REDIS_URL: redis://${MAIN_HOST:-host.docker.internal}:6379/0
-      MAIN_API_URL: http://${MAIN_HOST:-host.docker.internal}:8000
+      # D075: tự đọc / ghi PostgreSQL + Google Drive (khoá GOOGLE_DRIVE_* trong .env)
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-crt}:${POSTGRES_PASSWORD:-crt}@${MAIN_HOST:-host.docker.internal}:5432/${POSTGRES_DB:-crt}
     volumes:
       - ./app:/srv/worker-io/app
+      - ../shared/crt_shared:/srv/shared/crt_shared
     extra_hosts:
       - "host.docker.internal:host-gateway"

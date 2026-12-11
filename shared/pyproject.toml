@@ -1,0 +1,31 @@
+[project]
+name = "crt-shared"
+version = "0.1.0"
+description = "Thư viện dùng chung của Comic Review Tool: kho Google Drive, cắt ảnh, dữ liệu pipeline cho worker (D075)"
+requires-python = ">=3.12"
+dependencies = [
+    "sqlalchemy>=2.0,<3",
+    "psycopg[binary]>=3.2,<4",
+    "redis>=5.0",
+    "pillow>=11.0,<12",
+    "google-api-python-client>=2.100",
+    "google-auth>=2.20",
+    "requests>=2.31",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.3,<9", "ruff>=0.8,<1"]
+
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["crt_shared"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]

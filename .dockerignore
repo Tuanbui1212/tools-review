@@ -1,0 +1,20 @@
+# Build context của mọi image là thư mục gốc repo (để COPY được ../shared, D075).
+# Chỉ cho phép mã nguồn đi vào context; loại venv, cache, log, ảnh, khoá.
+*
+!shared/
+!main/
+!worker-panel/
+!worker-ocr/
+!worker-io/
+!worker-media/
+!batch/
+**/.venv
+**/__pycache__
+**/*.pyc
+**/.pytest_cache
+**/.ruff_cache
+**/.env
+**/tests
+**/logs
+**/storage
+**/*.log
