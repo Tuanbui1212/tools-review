@@ -150,8 +150,14 @@ Tiền tố chung: `/api/v1`. Mọi request yêu cầu Bearer JWT token.
 ### 5.2. Nhóm API Quản lý Trang ảnh & Upload
 | Method | Endpoint | Mô tả |
 |---|---|---|
-| `POST` | `/chapters/{id}/upload-images` | Upload nhiều file ảnh lẻ (Multipart form-data) |
-| `POST` | `/chapters/{id}/upload-zip` | Upload 1 file nén ZIP chứa ảnh (Multipart form-data) |
+| `POST` | `/chapters/{id}/uploads` | Mở lần tải ảnh vào chapter có sẵn (D089) |
+| `POST` | `/projects/{project_id}/chapter-uploads` | Tạo chapter và mở lần tải cùng lúc |
+| `POST` | `/uploads/{id}/files` | Gửi một nhóm ảnh kèm mã từng ảnh; ảnh hỏng báo lỗi riêng, không làm hỏng cả nhóm |
+| `POST` | `/uploads/{id}/ping` | Web báo còn sống, mỗi 30 giây |
+| `POST` | `/uploads/{id}/finish` | Đưa ảnh vào chapter theo đúng thứ tự gửi lên |
+| `POST` | `/uploads/{id}/cancel` | Huỷ: bỏ mọi ảnh đã tải của lần này |
+| `POST` | `/chapters/{id}/upload-images` | Upload nhiều file ảnh lẻ (Multipart form-data). Web không còn dùng |
+| `POST` | `/chapters/{id}/upload-zip` | Upload 1 file nén ZIP chứa ảnh (Multipart form-data). Web không còn dùng |
 | `GET` | `/chapters/{id}/pages` | Lấy danh sách tất cả các trang ảnh của chapter |
 | `PUT` | `/chapters/{id}/pages/reorder` | Sắp xếp lại thứ tự các trang (`{ "page_ids": [12, 10, 11] }`) |
 | `DELETE` | `/chapters/{id}/pages/{page_id}` | Xoá 1 trang cụ thể (tự dồn lại các trang sau) |
@@ -181,8 +187,10 @@ Tiền tố chung: `/api/v1`. Mọi request yêu cầu Bearer JWT token.
   - Nút **"Đánh dấu Sẵn sàng"** (chuyển trạng thái sang `ready` để chuẩn bị chạy pipeline).
   - Nút cảnh báo nguy hiểm: **"Xoá tất cả ảnh"** (có popconfirm xác nhận).
 - **Khu vực Upload ảnh (Dropzone)**:
-  - Hỗ trợ kéo thả nhiều ảnh lẻ hoặc 1 file ZIP.
-  - Thanh tiến trình tải lên (Progress Bar %) mượt mà.
+  - Thanh tiến trình tải lên, nút **"Huỷ tải ảnh"**.
+  - Lỗi giữa chừng: nút **"Tiếp tục"**, chỉ gửi những ảnh chưa xong.
+  - Ảnh hỏng: báo lỗi trên chính ảnh đó, chọn **"Thay ảnh"**, **"Thử lại"** hoặc **"Bỏ ảnh này"**.
+  - Rời trang khi đang tải: hỏi lại; đồng ý hoặc đóng tab thì huỷ cả lần tải (D089).
 - **Lưới xem trước trang ảnh (Gallery Thumbnail Grid)**:
   - Hiển thị ảnh thu nhỏ sắc nét, huy hiệu `Trang 01`, `Trang 02`...
   - Kích thước ảnh px, dung lượng file.
@@ -224,7 +232,7 @@ Tiền tố chung: `/api/v1`. Mọi request yêu cầu Bearer JWT token.
   - `ChapterListTab.tsx`: Tab danh sách chapter trong trang chi tiết Project.
   - `CreateChapterModal.tsx`: Modal tạo/sửa chapter.
   - `ChapterPagesPage.tsx`: Trang quản lý ảnh chapter.
-  - `ChapterDropzone.tsx`: Vùng kéo thả upload ảnh/ZIP kèm progress.
+  - `UploadProgress.tsx`, `hooks/useImageUpload.ts`: tải ảnh theo lần tải, tiến độ, tiếp tục, huỷ.
   - `PageThumbnailCard.tsx`: Thẻ trang ảnh hiển thị kích thước, cảnh báo trùng hash.
   - Hỗ trợ xem trước ảnh gốc và nút xoá từng trang.
   - Hỗ trợ đổi thứ tự ảnh bằng kéo thả trực quan (HTML5 Drag & Drop).
@@ -268,3 +276,40 @@ Tiền tố chung: `/api/v1`. Mọi request yêu cầu Bearer JWT token.
 - **Người duyệt đặc tả:** Chủ dự án
 - **Ngày duyệt:** 2026-10-27
 - **Trạng thái:** **✅ ĐÃ HOÀN THÀNH & NGHIỆM THU ĐẠT 100%**
+
+---
+
+## Tư liệu con (D088)
+
+Chapter là **tư liệu cha**, chỉ giữ ảnh gốc. Cắt khung (M05) và đọc thoại (M06) làm trong **tư liệu con**: một bộ ảnh chọn từ cha.
+
+| Bước (`stage`) | Hiện trên web | Khi nào |
+|---|---|---|
+| `draft` | Nháp | Chưa chốt, còn thêm bớt ảnh được |
+| `ready` | Sẵn sàng xử lý | Đã chốt, chưa có khung |
+| `cutting_panels` / `panels_error` | Bước 1: Đang cắt khung / Bước 1: Lỗi cắt khung | Theo tác vụ gần nhất |
+| `panels_done` | Bước 1: Đã cắt khung | Có khung, chưa đọc thoại |
+| `reading_dialogues` / `dialogues_error` | Bước 2: Đang đọc thoại / Bước 2: Lỗi đọc thoại | Theo tác vụ gần nhất |
+| `dialogues_partial` | Bước 2: Đọc thoại chưa đủ | Đã đọc một phần, còn khung chưa đọc hoặc trang chưa cắt |
+| `dialogues_done` | Bước 2: Đã đọc thoại | Mọi trang đã cắt, mọi khung đã đọc thoại |
+
+Chưa có bước nào hiện "Hoàn thành": chữ này để dành cho lúc ra thành phẩm cuối (D090).
+
+**Khoá bước 1 khi đã sang bước 2 (D090).** Có khung đang đọc, đã đọc hoặc đã có lời thoại thì `panels_locked = true`: cắt khung, cắt lại một trang và sửa khung trả 409 `panels_locked`, tab cắt khung chỉ để xem. Huỷ đọc thoại khi chưa lưu được kết quả nào thì mở lại. Muốn cắt lại thì tạo bản mới. Xoá và sắp lại khung ở bước 2 vẫn được.
+
+Tên tư liệu con để trống thì lấy tên của cha; cha không có tên thì là `Chapter <số>`.
+
+`stage` được suy ra khi đọc (`material_service._stage`), không lưu thành cột. Thêm bước mới (giọng đọc, dựng video) thì sửa `_TASK_STAGES` và `_stage` ở đó, `MaterialStage` trong `schemas/chapter.py`, và `MATERIAL_STAGE_CONFIG` trên web.
+
+| API | Việc |
+|---|---|
+| `GET /chapters/{id}/materials` | Danh sách con. `GET /projects/{id}/chapters` cũng trả kèm `materials` |
+| `POST /chapters/{id}/materials` | Tạo bản nháp từ `page_ids` |
+| `PUT /materials/{id}/pages` | Lưu lựa chọn ảnh của bản nháp |
+| `POST /materials/{id}/confirm` | Lưu rồi chốt |
+| `POST /materials/{id}/duplicate` | Bản nháp mới, chọn sẵn đúng các ảnh đó |
+| `PATCH`, `DELETE /chapters/{id}` | Đổi tên / xoá, dùng chung cho cha và con |
+
+Lỗi 409 riêng: `material_confirmed`, `material_not_confirmed`, `material_required` (cắt thẳng trên chapter), `material_pages_locked` (sửa ảnh trong con), `material_nested`, `material_fixed`, `page_in_use`, `panels_locked`.
+
+Trên Drive, ảnh khung của con nằm ở `Chapter_<mã con>/panels`. Khung có từ trước migration `0020` vẫn nằm trong thư mục của cha; xoá con thì từng ảnh đó vào `_trash`.

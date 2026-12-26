@@ -1,6 +1,6 @@
 # Hệ thống batch BT-01 … BT-04
 
-> Trạng thái: **APPROVED** (2026-12-25), theo D080–D084 và D087. **Cả bốn mã đã code.** Chưa làm: giao diện quản trị (mục 7).
+> Trạng thái: **APPROVED** (2026-12-25), theo D080–D084, D087 và D089. **Cả bốn mã đã code.** Chưa làm: giao diện quản trị (mục 7).
 
 ## 1. Tổng quan
 
@@ -9,7 +9,7 @@
 | **BT-01** | 01:00 hằng ngày | Đối chiếu file với Drive, tổng hợp dung lượng toàn hệ thống | Có |
 | **BT-02** | 02:00 hằng ngày | Xoá vật lý dữ liệu đã xoá mềm quá 7 ngày (DB và Drive) | Có |
 | **BT-03** | 03:00 hằng ngày | Xoá nhật ký hoạt động quá hạn: 90 ngày với đăng nhập, kết quả task, lượt batch; 1 năm với mọi thứ còn lại | Không |
-| **BT-04** | Mỗi phút | Bắt task kẹt, ghi rõ lý do, xử lý theo từng trường hợp | Không |
+| **BT-04** | Mỗi phút | Bắt task kẹt, ghi rõ lý do, xử lý theo từng trường hợp; huỷ lần tải ảnh bị bỏ dở | Chỉ khi dọn ảnh tải dở |
 
 ### Batch nào xoá gì
 
@@ -18,7 +18,7 @@
 | BT-01 | **Không xoá ảnh hay dữ liệu.** Chỉ bỏ dòng thông số thừa trong `material_files` | File không còn trên Drive và không ai dùng | File còn được dùng mà mất trên Drive: chỉ đánh dấu `missing` |
 | BT-02 | **Dữ liệu đã xoá mềm**: dự án, chapter và ảnh trong `_trash`, cả trên Drive lẫn trong DB | Đã xoá quá 7 ngày | Dòng `projects` của dự án (giữ lại để tra cứu); nhật ký hoạt động |
 | BT-03 | **Nhật ký hoạt động** (`audit_logs`) | Quá 90 ngày: đăng nhập, đăng xuất, kết quả task, lượt batch, task kẹt. Quá 1 năm: mọi thứ còn lại | Dự án, chapter, ảnh |
-| BT-04 | **Không xoá gì** | | Chỉ đóng, cảnh báo hoặc chạy lại task kẹt |
+| BT-04 | **Không xoá hẳn gì.** Chỉ chuyển ảnh tải dở vào `_trash`, bỏ chapter vừa tạo cùng lượt đó | Lần tải bị huỷ, hoặc trình duyệt im lặng quá 15 phút | Ảnh đã có sẵn trong chapter |
 
 Trong Nhật ký hoạt động, mọi dòng do batch ghi đều có mã batch ở cột người làm. Dòng xoá và dòng kết quả lượt chạy còn có mã ở đầu câu mô tả, ví dụ "BT-02: xoá vật lý dự án …", "BT-03: đã xoá 120 dòng nhật ký quá hạn …".
 
@@ -29,7 +29,7 @@ Trong Nhật ký hoạt động, mọi dòng do batch ghi đều có mã batch �
 - Lịch tính theo `Asia/Ho_Chi_Minh`; thời điểm trong DB vẫn lưu kèm múi giờ.
 - Máy tắt lúc 1–3h sáng: khi bật lại, batch chạy bù lượt gần nhất bị lỡ, theo thứ tự BT-01 → BT-02 → BT-03. Lỡ nhiều ngày cũng chỉ bù một lượt.
 - Lượt lỗi được thử lại tối đa 3 lần, cách nhau 15 phút, rồi chờ lịch hôm sau.
-- Chưa liên kết Google Drive thì BT-01 và BT-02 chờ, không tính là lỗi. BT-03, BT-04 vẫn chạy.
+- Chưa liên kết Google Drive thì BT-01 và BT-02 chờ, không tính là lỗi. BT-03, BT-04 vẫn chạy; riêng ảnh tải dở chờ tới khi liên kết lại.
 - Chạy tay (trong container): `python -m app --run BT-02`. Thêm `--dry-run` để chỉ liệt kê những gì sẽ xoá.
 
 ### Bảng `batch_runs`: lịch sử chạy
@@ -46,7 +46,7 @@ Trong Nhật ký hoạt động, mọi dòng do batch ghi đều có mã batch �
 | summary | JSONB | Số liệu của lượt (số dự án xoá, số file, số byte…) |
 | error | TEXT | Lý do lỗi |
 
-- BT-04 chỉ ghi một dòng khi có đóng task hoặc có lỗi, để tránh 1.440 dòng trống mỗi ngày.
+- BT-04 chỉ ghi một dòng khi có đóng task, huỷ lần tải, dọn ảnh tải dở hoặc có lỗi, để tránh 1.440 dòng trống mỗi ngày.
 - Batch khởi động mà thấy dòng `running` cũ thì đổi thành `failed` (bị ngắt giữa chừng) và chạy lại.
 
 ## 2. Bảng `material_files`: thông số mọi file
@@ -123,6 +123,7 @@ BT-01 chạy trước BT-02, nên số liệu mỗi ngày là dung lượng **tr
 |---|---|---|
 | Xoá **dự án** | Dòng `projects` (tên, chủ dự án, ngày xoá, người xoá, `purged_at`), số liệu cũ ở `storage_daily_stats` | Thành viên, lời mời, glossary, chapter, trang, panel, lời thoại, task, lịch sử task, `material_files`, thư mục trên Drive |
 | Xoá **một chapter** trong dự án còn dùng | Dự án | Dòng chapter, mọi dữ liệu con, thư mục trên Drive |
+| Xoá **một tư liệu con** (D088) | Tư liệu cha và ảnh gốc | Dòng của con, khung, lời thoại, task, thư mục riêng của con. Xoá cha thì con được xoá trước; con chưa xoá xong thì cha chờ lượt sau |
 | **File lẻ** trong `_trash` (panel cũ, trang đã xoá) | – | File trên Drive, dòng `material_files` |
 
 ### 4.3. Transaction: làm sao để DB và Drive cùng hoàn thành
@@ -188,7 +189,7 @@ Xoá các dòng quá hạn trong `audit_logs`. Có hai mức giữ:
 - Không hỏi được Redis hoặc worker thì không kết luận gì về nhóm `pending`, chờ lượt sau. Worker không trả lời nhưng DB cho thấy còn sống thì cũng không kết luận `MESSAGE_LOST`.
 - BT-04 vừa bị ngắt quá 5 phút (máy ngủ, mất DB) thì chờ thêm một lượt rồi mới kết luận `LOST_WORKER` hay `SYNC_ORPHAN`, để worker kịp báo nhịp lại.
 - Giới hạn cũ 60 / 120 / 180 phút theo loại task đã bỏ, thay bằng trần 6 tiếng.
-- Các ngưỡng đặt trong `batch/.env`: `TASK_STALE_PROCESSING_MINUTES`, `TASK_HARD_LIMIT_MINUTES`, `TASK_STALE_PENDING_MINUTES`, `TASK_SYNC_STALE_MINUTES`, `TASK_NO_PROGRESS_MINUTES`.
+- Các ngưỡng đặt trong `batch/.env`: `TASK_STALE_PROCESSING_MINUTES`, `TASK_HARD_LIMIT_MINUTES`, `TASK_STALE_PENDING_MINUTES`, `TASK_SYNC_STALE_MINUTES`, `TASK_NO_PROGRESS_MINUTES`. Lần tải ảnh: `UPLOAD_SILENT_MINUTES` (mục 6.5).
 
 ### 6.2. Tự chạy lại
 
@@ -237,6 +238,20 @@ Trang chapter hiện `closed_reason` thay cho thông báo lỗi chung. Các dòn
 - **Redis giao lại task đang chạy:** mặc định của Celery là 1 giờ, task chạy lâu hơn có thể bị giao cho worker thứ hai. Đã đặt `visibility_timeout` 7 giờ, giống nhau ở Main, mọi worker và batch.
 - Khi `extract_panels` bị đóng mà không chạy lại, chapter được trả khỏi trạng thái "đang xử lý".
 
+### 6.5. Lần tải ảnh bị bỏ dở (D089)
+
+Web báo còn sống mỗi 30 giây trong lúc tải ảnh. Đóng tab hoặc rời trang thì Main huỷ ngay. Phần của BT-04:
+
+| Việc | Khi nào | Làm gì |
+|---|---|---|
+| Huỷ lần tải | Im lặng quá `UPLOAD_SILENT_MINUTES` (mặc định 15 phút) | Đóng lần tải với `closed_by = 'BT-04'`; chapter tạo cùng lượt mà chưa có ảnh thì xoá mềm; ghi nhật ký `batch.upload_expired` |
+| Dọn ảnh tạm | Lần tải đã đóng mà còn dòng trong `upload_files` | Chuyển file vào `_trash` rồi xoá dòng, tối đa 100 ảnh mỗi phút |
+
+- Drive lỗi thì dòng còn đó, phút sau làm tiếp. BT-02 xoá hẳn file sau 7 ngày.
+- Máy vừa ngủ dậy thì chờ thêm một lượt để Web kịp báo lại.
+- Lần tải đang được Main xử lý (đang giữ khoá) thì bỏ qua.
+- BT-02 không xoá file còn được một dòng `upload_files` trỏ tới.
+
 ## 7. Giao diện quản trị (chưa làm)
 
 Trong menu "Kho lưu trữ" (chỉ admin):
@@ -255,6 +270,7 @@ API, chỉ admin: `GET /api/v1/storage/stats`, `GET /api/v1/batch/runs`.
 | BT-02: cột xoá mềm, xoá 3 bước | `0016_soft_delete` | Xong |
 | `material_files`, `storage_daily_stats`, BT-01 | `0017_material_files` | Xong |
 | BT-03: dọn nhật ký, bỏ dò file mồ côi | `0019_audit_retention` | Xong |
+| BT-04: huỷ lần tải ảnh bị bỏ dở | `0021_upload_sessions` | Xong |
 | Giao diện quản trị | – | Chưa làm |
 
 - Cập nhật nơi khác lên bản này: sao lưu DB, dừng batch, chờ hết task đang chạy, `alembic upgrade head`, rồi khởi động lại Main, **mọi** worker và batch cùng lúc.

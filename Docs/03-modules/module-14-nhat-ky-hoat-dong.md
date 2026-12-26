@@ -22,12 +22,12 @@ Chỉ **admin**. Root và sub: không có mục trên menu, gọi API trả 403.
 | `user` | `user.create`, `user.update`, `user.lock`, `user.unlock`, `user.reset_password` |
 | `project` | `project.create`, `project.update`, `project.delete`, `project.restore`, `project.invite`, `project.invitation_accept`, `project.invitation_decline`, `project.invitation_revoke`, `project.member_remove` |
 | `glossary` | `glossary.create`, `glossary.update`, `glossary.delete` |
-| `chapter` | `chapter.create`, `chapter.update`, `chapter.delete`, `chapter.upload_images`, `chapter.upload_zip`, `chapter.reorder_pages`, `chapter.delete_page`, `chapter.clear_pages` |
+| `chapter` | `chapter.create`, `chapter.update`, `chapter.delete`, `chapter.upload_images`, `chapter.upload_cancel`, `chapter.upload_zip`, `chapter.reorder_pages`, `chapter.delete_page`, `chapter.clear_pages` |
 | `panel` | `panel.extract_chapter`, `panel.extract_page`, `panel.update`, `panel.reorder`, `panel.delete` |
 | `dialogue` | `dialogue.extract_chapter`, `dialogue.extract_page`, `dialogue.extract_panel`, `dialogue.ocr_box`, `dialogue.update`, `dialogue.delete` |
 | `task` | `task.cancel` (người dùng huỷ), `task.completed`, `task.failed` (worker báo kết quả task chạy nền) |
 | `storage` | `storage.connect_start`, `storage.connect` |
-| `batch` | `batch.run` (mỗi lượt BT-01 / BT-02 / BT-03), `batch.project_purged`, `batch.chapter_purged`, `batch.task_closed`, `batch.task_warned` |
+| `batch` | `batch.run` (mỗi lượt BT-01 / BT-02 / BT-03), `batch.project_purged`, `batch.chapter_purged`, `batch.task_closed`, `batch.task_warned`, `batch.upload_expired` |
 | `system` | `system.create_admin`, `system.seed_dev` (lệnh chạy tay trên máy chủ) |
 
 Mã và tên tiếng Việt nằm một chỗ: `shared/crt_shared/audit_log.py` (`ACTIONS`, `CATEGORIES`).
@@ -40,7 +40,7 @@ Mã và tên tiếng Việt nằm một chỗ: `shared/crt_shared/audit_log.py` 
 - `dialogue.ocr_box` chỉ đọc chữ, nhưng tốn GPU nên vẫn ghi.
 - Task chạy nền có hai dòng: người dùng bấm chạy (`panel.extract_chapter`) và worker làm xong (`task.completed`). Task đồng bộ chỉ có dòng của người dùng.
 - `result = warning`: task xong nhưng có trang / khung lỗi, batch chạy xong một phần, BT-04 đóng hoặc cảnh báo task kẹt.
-- Batch: BT-04 chỉ ghi khi đóng task hoặc cảnh báo, không ghi mỗi phút. Chạy `--dry-run` không ghi.
+- Batch: BT-04 chỉ ghi khi đóng task, cảnh báo hoặc huỷ lần tải ảnh bị bỏ dở, không ghi mỗi phút. Chạy `--dry-run` không ghi.
 - **Không bao giờ** ghi mật khẩu, token, khoá API, link có chữ ký, nội dung ảnh. Đổi mật khẩu chỉ ghi là "đã đổi".
 - Ghi log lỗi không được làm hỏng thao tác của người dùng: DB chập chờn thì thử lại sau 0,5 giây và 2 giây; vẫn không được thì ghi đủ người làm và nội dung ra file log.
 
