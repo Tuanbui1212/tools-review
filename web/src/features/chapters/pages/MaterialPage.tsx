@@ -1,5 +1,5 @@
-import { errorMessage, LoadError, shouldShowLoadError, useAuth } from "@crt/shared";
-import { Alert, App, Button, Card, Spin, Tabs, Tag } from "antd";
+import { errorMessage, LoadError, shouldShowLoadError, useAuth, ListSkeleton } from "@crt/shared";
+import { Alert, App, Button, Card, Tabs, Tag } from "antd";
 import { useEffect, useMemo, useState } from "react";
 import { Navigate, useNavigate, useParams, useSearchParams } from "react-router-dom";
 
@@ -52,9 +52,7 @@ export function MaterialPage() {
 
   if (projectQuery.isLoading || materialQuery.isLoading || pagesQuery.isLoading) {
     return (
-      <div style={{ textAlign: "center", padding: "80px 0" }}>
-        <Spin size="large" tip="Đang tải tư liệu con..." />
-      </div>
+      <StudioSkeleton />
     );
   }
   const loadError = projectQuery.error ?? materialQuery.error ?? pagesQuery.error;
@@ -151,9 +149,7 @@ export function MaterialPage() {
       </div>
 
       {confirmed && stageReadyFor !== materialId ? (
-        <div style={{ textAlign: "center", padding: "60px 0" }}>
-          <Spin />
-        </div>
+        <StudioSkeleton />
       ) : confirmed ? (
         <Studio
           key={material.id}
@@ -175,6 +171,20 @@ export function MaterialPage() {
           onDirtyChange={setDirty}
         />
       )}
+    </div>
+  );
+}
+
+/** Khung chờ theo bố cục 3 cột của Studio. */
+function StudioSkeleton() {
+  return (
+    <div role="status" aria-label="Đang tải tư liệu con">
+      <ListSkeleton rows={1} height={44} style={{ marginBottom: 16 }} />
+      <div style={{ display: "grid", gridTemplateColumns: "270px 1fr 300px", gap: 16 }}>
+        <ListSkeleton rows={8} />
+        <ListSkeleton rows={1} height={520} />
+        <ListSkeleton rows={4} height={120} />
+      </div>
     </div>
   );
 }
@@ -294,7 +304,7 @@ function DraftSelection({
           action={<Button onClick={() => void parentPagesQuery.refetch()}>Thử lại</Button>}
         />
       ) : parentPagesQuery.isLoading ? (
-        <Spin />
+        <ListSkeleton rows={2} height={240} />
       ) : (
         <PageSelectGrid {...grid} dimUnselected />
       )}

@@ -1,5 +1,9 @@
+import { imageSkeleton } from "@crt/shared";
 import { Checkbox, Image, Tag } from "antd";
 
+import type { CSSProperties } from "react";
+
+import { BROKEN_IMAGE, useMediaImage } from "../hooks/useMediaImage";
 import type { ChapterPage } from "../types";
 
 interface PageSelectGridProps {
@@ -77,10 +81,9 @@ export function PageSelectGrid({
               transition: "opacity 0.15s, border-color 0.15s",
             }}
           >
-            <img
+            <PageImage
               src={page.file_url}
               alt={page.original_filename}
-              loading="lazy"
               draggable={false}
               style={{
                 width: "100%",
@@ -124,6 +127,7 @@ export function PageSelectGrid({
                   width={28}
                   height={28}
                   style={{ objectFit: "cover", borderRadius: 4, cursor: "zoom-in" }}
+                  placeholder={imageSkeleton}
                   preview={{ mask: "🔍" }}
                 />
               </span>
@@ -132,5 +136,20 @@ export function PageSelectGrid({
         );
       })}
     </div>
+  );
+}
+
+/** Ảnh trang có khung chờ khi đang tải, báo lỗi khi không tải được. */
+function PageImage({ src, ...props }: { src: string; alt: string; draggable: boolean; style: CSSProperties }) {
+  const image = useMediaImage(src);
+  return (
+    <img
+      {...props}
+      className={image.loading ? "crt-img-loading" : undefined}
+      src={image.failed ? BROKEN_IMAGE : image.src}
+      onLoad={image.failed ? undefined : image.onLoad} // ảnh thay thế "Lỗi" không tính là tải xong
+      onError={image.onError}
+      loading="lazy"
+    />
   );
 }

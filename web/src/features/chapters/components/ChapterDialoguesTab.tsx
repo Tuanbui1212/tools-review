@@ -6,7 +6,7 @@ import {
   RobotOutlined,
   SaveOutlined,
 } from "@ant-design/icons";
-import { errorMessage } from "@crt/shared";
+import { errorMessage, ListSkeleton } from "@crt/shared";
 import {
   closestCenter,
   DndContext,
@@ -32,6 +32,7 @@ import {
   Progress,
   Radio,
   Space,
+  Spin,
   Tag,
   Tooltip,
 } from "antd";
@@ -1111,7 +1112,9 @@ export const ChapterDialoguesTab: React.FC<Props> = ({ chapter, pages, canEdit, 
 
           {/* Body Cột 1: Danh sách nhóm Cha (Trang) -> Con (Khung tranh) */}
           <div style={{ flex: 1, overflowY: "auto", padding: "10px 8px" }}>
-            {localGroups.length === 0 ? (
+            {panelsQuery.isLoading ? (
+              <ListSkeleton rows={8} />
+            ) : localGroups.length === 0 ? (
               <div style={{ textAlign: "center", padding: "40px 10px", color: "var(--crt-muted)" }}>
                 Chưa có khung tranh nào
               </div>
@@ -1215,6 +1218,8 @@ export const ChapterDialoguesTab: React.FC<Props> = ({ chapter, pages, canEdit, 
           {activePanel ? (
             <DialogueCanvasViewer
               imageUrl={activePanel.image_url ?? ""}
+              imageWidth={activePanel.bbox_width}
+              imageHeight={activePanel.bbox_height}
               dialogues={selectedLive ? previewDialogues : localDialogues}
               selectedIndex={selectedDialogueIndex}
               highlightIndex={hoveredDialogueIndex}
@@ -1245,7 +1250,11 @@ export const ChapterDialoguesTab: React.FC<Props> = ({ chapter, pages, canEdit, 
                 border: "1px solid var(--crt-border)",
               }}
             >
-              <Empty description="Chọn một khung tranh bên trái để xem" />
+              {panelsQuery.isLoading ? (
+                <Spin />
+              ) : (
+                <Empty description="Chọn một khung tranh bên trái để xem" />
+              )}
             </div>
           )}
         </div>
@@ -1354,7 +1363,9 @@ export const ChapterDialoguesTab: React.FC<Props> = ({ chapter, pages, canEdit, 
             ref={dialogueListRef}
             style={{ flex: 1, overflowY: "auto", padding: 12, display: "flex", flexDirection: "column", gap: 12 }}
           >
-            {localDialogues.length === 0 ? (
+            {panelsQuery.isLoading || dialoguesQuery.isLoading ? (
+              <ListSkeleton rows={4} height={120} />
+            ) : localDialogues.length === 0 ? (
               <div style={{ padding: "40px 0", textAlign: "center" }}>
                 <Empty
                   description={
@@ -1405,7 +1416,7 @@ export const ChapterDialoguesTab: React.FC<Props> = ({ chapter, pages, canEdit, 
               </DndContext>
             )}
 
-            {canEdit && (
+            {canEdit && activePanel && (
               <Button
                 type="dashed"
                 icon={<PlusOutlined />}

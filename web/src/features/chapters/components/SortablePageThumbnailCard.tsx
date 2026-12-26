@@ -1,4 +1,4 @@
-import { errorMessage, GripVerticalIcon, TrashIcon } from "@crt/shared";
+import { errorMessage, GripVerticalIcon, TrashIcon, imageSkeleton } from "@crt/shared";
 import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import { Button, Card, Image, message, Popconfirm, Tag, Tooltip } from "antd";
@@ -98,8 +98,10 @@ export function SortablePageThumbnailCard({
             src={imageUrl}
             alt={page.original_filename}
             style={{ maxHeight: 200, objectFit: "contain", width: "100%" }}
+            wrapperStyle={{ width: "100%", height: "100%", display: "flex", alignItems: "center" }}
+            placeholder={imageSkeleton}
             preview={{ mask: "Phóng to" }}
-            fallback="data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='100' height='100'><rect width='100' height='100' fill='%23222'/><text x='50%' y='50%' fill='%23888' dominant-baseline='middle' text-anchor='middle'>Ảnh lỗi</text></svg>"
+            fallback="data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='100' height='100'><rect width='100' height='100' fill='%23808080' fill-opacity='0.2'/><text x='50%' y='50%' fill='%23888' dominant-baseline='middle' text-anchor='middle'>Ảnh lỗi</text></svg>"
           />
 
           {/* Huy hiệu Trang */}

@@ -12,6 +12,7 @@ import React from "react";
 
 import { brokenImageSvg, useMediaImage } from "../hooks/useMediaImage";
 import type { ChapterPanel, LivePanelStatus } from "../types";
+import { CardTitleRow } from "./CardTitleRow";
 import { UploadStatusTag, type UploadStatus } from "./UploadStatusTag";
 
 interface Props {
@@ -76,10 +77,7 @@ export const SortableDialoguePanelItem: React.FC<Props> = ({
     transition,
     opacity: isDragging ? 0.35 : 1,
     zIndex: isDragging ? 99 : 1,
-    display: "flex",
-    alignItems: "center",
-    gap: 8,
-    padding: "6px 8px",
+    padding: "8px 10px",
     borderRadius: 8,
     cursor: "pointer",
     background: isSelected ? "rgba(24, 144, 255, 0.18)" : "rgba(var(--crt-tint), 0.02)",
@@ -94,6 +92,21 @@ export const SortableDialoguePanelItem: React.FC<Props> = ({
 
   return (
     <div ref={setNodeRef} style={style} onClick={onSelect}>
+      <CardTitleRow
+        title={`Khung #${panel.panel_index_in_page}`}
+        sub={`Trang ${pageNumber}`}
+        active={isSelected}
+        status={
+          status && (
+            <Tooltip title={status === "error" ? `OCR lỗi sau 3 lần thử: ${ocrError || "không rõ"}` : undefined}>
+              <span>
+                <UploadStatusTag status={status} activeLabel="Đang đọc" />
+              </span>
+            </Tooltip>
+          )
+        }
+      />
+      <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
       {/* Icon kéo thả */}
       {canEdit && (
         <div
@@ -117,46 +130,23 @@ export const SortableDialoguePanelItem: React.FC<Props> = ({
 
       {/* Thumbnail khung ảnh */}
       <img
+        className={thumb.loading ? "crt-img-loading" : undefined}
         src={thumb.failed ? brokenImageSvg("Lỗi", 44) : thumb.src}
-        onLoad={thumb.onLoad}
+        onLoad={thumb.failed ? undefined : thumb.onLoad}
         onError={thumb.onError}
         title={thumb.failed ? "Không tải được ảnh khung" : undefined}
         alt={`Khung ${panel.panel_index_in_page}`}
         loading="lazy"
         decoding="async"
         style={{
-          width: 44,
-          height: 44,
+          width: 64,
+          height: 48,
           objectFit: "cover",
           borderRadius: 4,
           background: "var(--crt-image-bg)",
           flexShrink: 0,
         }}
       />
-
-      {/* Thông tin Khung & Trang */}
-      <div style={{ flex: 1, minWidth: 0 }}>
-        <div
-          style={{
-            fontWeight: 700,
-            fontSize: 12,
-            color: isSelected ? "var(--crt-blue)" : "var(--crt-text)",
-            whiteSpace: "nowrap",
-          }}
-        >
-          Khung #{panel.panel_index_in_page}
-        </div>
-        <div style={{ fontSize: 11, color: "var(--crt-muted)" }}>
-          Trang {pageNumber}
-          {status && (
-            <Tooltip title={status === "error" ? `OCR lỗi sau 3 lần thử: ${ocrError || "không rõ"}` : undefined}>
-              <span style={{ display: "block", marginTop: 2 }}>
-                <UploadStatusTag status={status} activeLabel="Đang đọc" />
-              </span>
-            </Tooltip>
-          )}
-        </div>
-      </div>
 
       {/* Badge số câu thoại */}
       <Badge
@@ -169,6 +159,7 @@ export const SortableDialoguePanelItem: React.FC<Props> = ({
         }}
         title={`${dialogueCount} câu thoại`}
       />
+      <div style={{ flex: 1 }} />
 
       {/* Nút quét lại chữ riêng khung này */}
       {canEdit && onRescanPanel && (
@@ -246,6 +237,7 @@ export const SortableDialoguePanelItem: React.FC<Props> = ({
           />
         </Popconfirm>
       )}
+      </div>
     </div>
   );
 };

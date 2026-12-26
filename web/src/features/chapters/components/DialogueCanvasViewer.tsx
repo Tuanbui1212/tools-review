@@ -17,6 +17,9 @@ import type { DialogueKind, PanelDialogueItem } from "../types";
 
 interface Props {
   imageUrl: string;
+  /** Kích thước khung (pixel), để giữ sẵn chỗ khi ảnh chưa về */
+  imageWidth: number;
+  imageHeight: number;
   dialogues: PanelDialogueItem[];
   selectedIndex: number | null;
   /** Bong bóng cần làm sáng thêm (đang rê chuột ở danh sách câu thoại) */
@@ -46,6 +49,8 @@ const KIND_COLORS: Record<DialogueKind, { border: string; bg: string; label: str
 
 export const DialogueCanvasViewer: React.FC<Props> = ({
   imageUrl,
+  imageWidth,
+  imageHeight,
   dialogues,
   selectedIndex,
   highlightIndex = null,
@@ -135,7 +140,7 @@ export const DialogueCanvasViewer: React.FC<Props> = ({
   };
 
   const handleMouseDown = (e: React.MouseEvent) => {
-    if (!drawMode || !canEdit) return;
+    if (!drawMode || !canEdit || imageLoading) return;
     const coords = getRelativeCoords(e);
     setIsDrawing(true);
     setStartPoint(coords);
@@ -358,8 +363,8 @@ export const DialogueCanvasViewer: React.FC<Props> = ({
             borderRadius: 6,
             overflow: "hidden",
             lineHeight: 0,
-            minWidth: media.failed ? 320 : 120,
-            minHeight: media.failed ? 220 : 120,
+            minWidth: media.failed ? 320 : 60,
+            minHeight: media.failed ? 220 : 60,
           }}
         >
           {/* Ảnh khung lỗi / không có link: báo rõ + cho thử lại (xin link mới) */}
@@ -402,23 +407,19 @@ export const DialogueCanvasViewer: React.FC<Props> = ({
               )}
             </div>
           )}
-          {/* Spinner loading khi chuyển ảnh panel */}
+          {/* Đang tải ảnh khung: khung chờ đúng tỉ lệ ảnh, để ảnh về không làm giật bố cục */}
           {imageLoading && !media.failed && (
             <div
+              className="crt-img-loading"
               style={{
-                position: "absolute",
-                top: 0,
-                left: 0,
-                right: 0,
-                bottom: 0,
+                width: `min(${imageWidth}px, calc(75vh * ${imageWidth / Math.max(1, imageHeight)}))`,
+                aspectRatio: `${imageWidth} / ${imageHeight}`,
                 display: "flex",
                 alignItems: "center",
                 justifyContent: "center",
-                background: "rgba(0, 0, 0, 0.45)",
-                zIndex: 20,
               }}
             >
-              <Spin tip="Đang tải khung..." />
+              <Spin />
             </div>
           )}
 
@@ -437,18 +438,16 @@ export const DialogueCanvasViewer: React.FC<Props> = ({
               media.onError();
             }}
             style={{
-              display: "block",
+              display: imageLoading && !media.failed ? "none" : "block",
               maxWidth: "100%",
               maxHeight: "75vh",
               objectFit: "contain",
               pointerEvents: "none",
-              opacity: imageLoading ? 0.3 : 1,
-              transition: "opacity 0.2s",
             }}
           />
 
           {/* Lớp hiển thị các khung bong bóng thoại */}
-          {naturalSize.width > 0 &&
+          {!imageLoading && naturalSize.width > 0 &&
             dialogues.map((d, index) => {
               const isSelected = selectedIndex === index;
               const isLit = isSelected || highlightIndex === index;

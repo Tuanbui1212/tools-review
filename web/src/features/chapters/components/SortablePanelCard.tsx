@@ -1,3 +1,4 @@
+import { imageSkeleton } from "@crt/shared";
 import {
   ArrowDownOutlined,
   ArrowUpOutlined,
@@ -5,14 +6,16 @@ import {
 } from "@ant-design/icons";
 import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { Button, Card, Image, Tag } from "antd";
+import { Button, Card, Image } from "antd";
 import React from "react";
 
 import { brokenImageSvg } from "../hooks/useMediaImage";
 import type { ChapterPanel } from "../types";
+import { CardTitleRow } from "./CardTitleRow";
 
 interface SortablePanelCardProps {
   panel: ChapterPanel;
+  pageNumber?: number;
   index: number;
   total: number;
   chapterId: number;
@@ -23,6 +26,7 @@ interface SortablePanelCardProps {
 
 export const SortablePanelCard: React.FC<SortablePanelCardProps> = ({
   panel,
+  pageNumber,
   index,
   total,
   canEdit = true,
@@ -58,6 +62,10 @@ export const SortablePanelCard: React.FC<SortablePanelCardProps> = ({
   return (
     <div ref={setNodeRef} style={style}>
       <Card size="small" bodyStyle={{ padding: "8px 10px" }} style={{ background: "transparent" }}>
+        <CardTitleRow
+          title={`Khung #${panel.panel_index_in_page}`}
+          sub={pageNumber ? `Trang ${pageNumber}` : undefined}
+        />
         <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
           {canEdit && (
             <div
@@ -83,15 +91,11 @@ export const SortablePanelCard: React.FC<SortablePanelCardProps> = ({
             width={60}
             height={60}
             style={{ objectFit: "contain", background: "var(--crt-image-bg)", borderRadius: 4 }}
+            placeholder={imageSkeleton}
             fallback={brokenImageSvg("Ảnh lỗi", 60)}
           />
 
           <div style={{ flex: 1, minWidth: 0 }}>
-            <div style={{ marginBottom: 4 }}>
-              <Tag color="blue" style={{ fontWeight: 600, fontSize: 12 }}>
-                Khung #{panel.panel_index_in_page}
-              </Tag>
-            </div>
             <div style={{ fontSize: 11, color: "var(--crt-muted)" }}>
               Box: ({panel.bbox_x}, {panel.bbox_y})
             </div>

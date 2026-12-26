@@ -1,5 +1,5 @@
 import { LoadingOutlined } from "@ant-design/icons";
-import { Alert, Card, Spin, Typography } from "antd";
+import { Alert, Card, Typography } from "antd";
 import React from "react";
 
 import { useMediaImage } from "../hooks/useMediaImage";
@@ -66,9 +66,14 @@ export const PanelLivePreview: React.FC<Props> = ({ page, live, cutting }) => {
           }}
         >
           {image.loading && (
-            <div style={{ padding: 24 }}>
-              <Spin />
-            </div>
+            <div
+              className="crt-img-loading"
+              style={{
+                width: page.width,
+                maxWidth: "100%",
+                aspectRatio: `${page.width} / ${page.height}`,
+              }}
+            />
           )}
           {image.failed ? (
             <Text type="secondary">
@@ -80,7 +85,7 @@ export const PanelLivePreview: React.FC<Props> = ({ page, live, cutting }) => {
               onLoad={image.onLoad}
               onError={image.onError}
               alt={`Trang ${page.page_number}`}
-              style={{ display: "block", maxWidth: "100%", height: "auto" }}
+              style={{ display: image.loading ? "none" : "block", maxWidth: "100%", height: "auto" }}
             />
           )}
           {!image.failed && !image.loading && boxes.length > 0 && (

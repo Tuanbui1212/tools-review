@@ -1,8 +1,10 @@
+import { imageSkeleton } from "@crt/shared";
 import { Badge, Image, Tooltip, Typography } from "antd";
 import React from "react";
 
 import { brokenImageSvg } from "../hooks/useMediaImage";
 import type { ChapterPage, LivePageStatus } from "../types";
+import { CardTitleRow } from "./CardTitleRow";
 import { UploadStatusTag, type UploadStatus } from "./UploadStatusTag";
 
 const { Text } = Typography;
@@ -37,15 +39,12 @@ export const PageFilmstripItem: React.FC<PageFilmstripItemProps> = ({
 
   const style: React.CSSProperties = {
     position: "relative",
-    padding: "6px 8px",
+    padding: "8px 10px",
     marginBottom: 8,
     borderRadius: 6,
     cursor: "pointer",
     border: isSelected ? "2px solid #ff7a18" : "1px solid var(--crt-border-strong)",
     backgroundColor: isSelected ? "rgba(255, 122, 24, 0.12)" : "var(--crt-item)",
-    display: "flex",
-    alignItems: "center",
-    justifyContent: "space-between",
     userSelect: "none",
   };
 
@@ -57,36 +56,35 @@ export const PageFilmstripItem: React.FC<PageFilmstripItemProps> = ({
       style={style}
       onClick={onSelect}
     >
-      <div style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0, flex: 1 }}>
+      <CardTitleRow
+        title={`Trang ${page.page_number}`}
+        active={isSelected}
+        status={
+          status && (
+            <Tooltip
+              title={status === "error" ? `Cắt khung lỗi sau 3 lần thử: ${error || "không rõ"}` : undefined}
+            >
+              <span>
+                <UploadStatusTag status={status} activeLabel="Đang cắt" />
+              </span>
+            </Tooltip>
+          )
+        }
+      />
+      <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
         <Image
           src={pageImgUrl}
           width={34}
           height={46}
           style={{ objectFit: "cover", borderRadius: 4 }}
           preview={false}
+          placeholder={imageSkeleton}
           fallback={brokenImageSvg("Lỗi", 46)}
         />
 
-        <div style={{ minWidth: 0, flex: 1 }}>
-          <Text strong style={{ display: "block", fontSize: 13, lineHeight: "16px" }}>
-            Trang {page.page_number}
-          </Text>
-          <Text type="secondary" style={{ fontSize: 11 }}>
-            {page.width}x{page.height}
-          </Text>
-          {status && (
-            <Tooltip
-              title={status === "error" ? `Cắt khung lỗi sau 3 lần thử: ${error || "không rõ"}` : undefined}
-            >
-              <span style={{ display: "block", marginTop: 2 }}>
-                <UploadStatusTag status={status} activeLabel="Đang cắt" />
-              </span>
-            </Tooltip>
-          )}
-        </div>
-      </div>
-
-      <div style={{ display: "flex", alignItems: "center", gap: 6 }} onClick={(e) => e.stopPropagation()}>
+        <Text type="secondary" style={{ fontSize: 11, flex: 1, minWidth: 0 }}>
+          {page.width}x{page.height}
+        </Text>
         <Badge
           count={`${count} box`}
           style={{

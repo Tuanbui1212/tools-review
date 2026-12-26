@@ -30,7 +30,7 @@ import {
   Tag,
   Typography,
 } from "antd";
-import { ApiError, errorMessage } from "@crt/shared";
+import { ApiError, errorMessage, ListSkeleton } from "@crt/shared";
 import { useQueryClient } from "@tanstack/react-query";
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 
@@ -643,7 +643,9 @@ export const ChapterPanelsTab: React.FC<Props> = ({ chapter, pages, canEdit, onD
             bodyStyle={{ padding: 10, maxHeight: "72vh", overflowY: "auto" }}
           >
             <div>
-              {localPanels.length === 0 ? (
+              {pagePanelsQuery.isLoading ? (
+                <ListSkeleton rows={4} height={84} />
+              ) : localPanels.length === 0 ? (
                 <Empty
                   image={Empty.PRESENTED_IMAGE_SIMPLE}
                   description="Chưa có khung tranh nào"
@@ -663,6 +665,7 @@ export const ChapterPanelsTab: React.FC<Props> = ({ chapter, pages, canEdit, onD
                       <SortablePanelCard
                         key={panel.id}
                         panel={panel}
+                        pageNumber={selectedPage?.page_number}
                         index={idx}
                         total={localPanels.length}
                         chapterId={chapter.id}

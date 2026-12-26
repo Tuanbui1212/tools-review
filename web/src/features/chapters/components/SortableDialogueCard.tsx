@@ -104,7 +104,8 @@ export const SortableDialogueCard: React.FC<Props> = ({
             marginBottom: 8,
           }}
         >
-          <Space size="small">
+          {/* Dòng 1: ô chọn loại thoại chiếm hết phần còn lại */}
+          <div style={{ display: "flex", alignItems: "center", gap: 8, width: "100%" }}>
             {/* Handle kéo thả */}
             {canEdit && (
               <div
@@ -136,10 +137,10 @@ export const SortableDialogueCard: React.FC<Props> = ({
               onChange={(val) => onUpdate({ kind: val as DialogueKind })}
               options={kindOptions}
               disabled={!canEdit}
-              style={{ width: 145 }}
+              style={{ flex: 1, minWidth: 0 }}
               onClick={(e) => e.stopPropagation()}
             />
-          </Space>
+          </div>
 
           <Space size={4} onClick={(e) => e.stopPropagation()}>
             {/* Nút quét chữ OCR theo bong bóng */}

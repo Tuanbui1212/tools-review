@@ -14,7 +14,7 @@ import {
   ZoomOutOutlined,
 } from "@ant-design/icons";
 import { ApiError, errorMessage } from "@crt/shared";
-import { Button, Card, Empty, message, Modal, Space, Tag, Tooltip } from "antd";
+import { Button, Card, Empty, message, Modal, Space, Spin, Tag, Tooltip } from "antd";
 import React, { useEffect, useRef, useState } from "react";
 
 import { useMediaImage } from "../hooks/useMediaImage";
@@ -1032,6 +1032,26 @@ export const PanelCanvasEditor: React.FC<Props> = ({
             visibility: pageImage.failed ? "hidden" : "visible",
           }}
         />
+
+        {/* Đang tải ảnh trang: che ảnh trang cũ (trình duyệt giữ lại tới khi ảnh mới về) */}
+        {pageImage.loading && (
+          <div
+            className="crt-img-loading"
+            style={{
+              position: "absolute",
+              inset: 0,
+              zIndex: 2,
+              display: "flex",
+              justifyContent: "center",
+              paddingTop: 60,
+            }}
+          >
+            <div style={{ transform: `scale(${1 / (scale || 1)})`, transformOrigin: "top center" }}>
+              <Spin />
+              <div style={{ marginTop: 8, color: "var(--crt-muted)" }}>Đang tải ảnh trang {page.page_number}…</div>
+            </div>
+          </div>
+        )}
 
         {/* Ảnh trang lỗi: báo rõ, vẫn sửa được khung theo toạ độ, có nút thử lại */}
         {pageImage.failed && (

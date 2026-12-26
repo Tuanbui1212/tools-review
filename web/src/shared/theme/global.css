@@ -983,6 +983,19 @@ body {
   animation: crt-shine 1.6s linear infinite;
 }
 
+/* Ảnh / hàng danh sách đang tải. !important: thẻ ảnh thường đã có màu nền ghi thẳng ở style. */
+.crt-img-loading {
+  background-color: var(--crt-image-bg) !important;
+  background-image: linear-gradient(
+    90deg,
+    rgba(var(--crt-tint), 0.05) 25%,
+    rgba(var(--crt-tint), 0.16) 50%,
+    rgba(var(--crt-tint), 0.05) 75%
+  ) !important;
+  background-size: 200% 100% !important;
+  animation: crt-shine 1.6s linear infinite;
+}
+
 /* ---------- Giảm chuyển động khi người dùng yêu cầu ---------- */
 
 @media (prefers-reduced-motion: reduce) {
