@@ -15,13 +15,15 @@ interface Props {
   title: string;
   /** null: khung nằm trong lần đọc nhưng chưa xong */
   live: LivePanelResult | null;
+  /** Đúng khung worker đang đọc */
+  reading: boolean;
 }
 
 /**
  * Cột lời thoại khi cả chapter còn đang OCR: chỉ xem (không sửa) các câu vừa đọc của khung.
  * Câu thoại CHƯA lưu DB: lưu 1 lần khi cả chapter xong (huỷ / lỗi thì giữ lời thoại cũ).
  */
-export const DialogueLivePreview: React.FC<Props> = ({ title, live }) => {
+export const DialogueLivePreview: React.FC<Props> = ({ title, live, reading }) => {
   const rows = live?.status === "ok" ? (live.dialogues ?? []) : [];
   return (
     <div
@@ -63,8 +65,8 @@ export const DialogueLivePreview: React.FC<Props> = ({ title, live }) => {
           <Alert
             type="info"
             showIcon
-            icon={<LoadingOutlined />}
-            message="Khung này đang chờ / đang đọc. Xong sẽ hiện lời thoại ngay tại đây."
+            icon={reading ? <LoadingOutlined /> : undefined}
+            message={`${reading ? "Đang đọc khung này." : "Khung này đang chờ tới lượt."} Xong sẽ hiện lời thoại ngay tại đây.`}
           />
         )}
         {live?.status === "error" && (

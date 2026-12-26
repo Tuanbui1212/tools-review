@@ -18,10 +18,6 @@ import { ChapterListTab } from "../../chapters";
 import { ProjectMembersTab } from "../components/ProjectMembersTab";
 import { ProjectSettingsTab } from "../components/ProjectSettingsTab";
 import { useDeleteProject, useProject, useRestoreProject } from "../hooks/useProjects";
-import {
-  AUTOMATION_LEVEL_LABELS,
-  COMIC_TYPE_LABELS,
-} from "../types";
 
 export function ProjectDetailPage() {
   const { id } = useParams<{ id: string }>();
@@ -151,15 +147,6 @@ export function ProjectDetailPage() {
             {project.my_role === "owner" && <Tag color="gold">Chủ sở hữu</Tag>}
             {project.my_role === "member" && <Tag color="blue">Thành viên</Tag>}
             {project.deleted_at && <Tag color="error">Đã xoá</Tag>}
-          </div>
-        }
-        subtitle={
-          <div style={{ display: "flex", gap: 12, flexWrap: "wrap", alignItems: "center", marginTop: 4 }}>
-            <span>Loại: <strong>{COMIC_TYPE_LABELS[project.comic_type]}</strong></span>
-            <span>•</span>
-            <span>Tự động: <strong>{AUTOMATION_LEVEL_LABELS[project.automation_level]?.title}</strong></span>
-            <span>•</span>
-            <span>Tạo bởi: <strong>@{project.owner_username}</strong></span>
           </div>
         }
       />

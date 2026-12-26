@@ -1,7 +1,11 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 
 import { chapterApi } from "../api/chapterApi";
 import type { DialogueExtractOptions, PanelDialogueItem } from "../types";
+
+/** Có lời thoại là sang bước 2: trạng thái và khoá cắt khung của tư liệu con đổi theo. */
+const refreshMaterials = (queryClient: QueryClient) =>
+  void queryClient.invalidateQueries({ predicate: (q) => q.queryKey[2] === "materials" });
 
 export function useChapterDialogues(chapterId: number) {
   return useQuery({
@@ -27,6 +31,7 @@ export function useTriggerExtractDialogues(chapterId: number) {
       chapterApi.triggerExtractDialogues(chapterId, options),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["chapters", chapterId, "dialogues"] });
+      refreshMaterials(queryClient);
     },
   });
 }
@@ -40,6 +45,7 @@ export function useExtractSinglePageDialogues(chapterId: number) {
     // lời thoại cũ của trang cũng đã đổi
     onSettled: () => {
       queryClient.invalidateQueries({ queryKey: ["chapters", chapterId, "dialogues"] });
+      refreshMaterials(queryClient);
       queryClient.invalidateQueries({ queryKey: ["chapters", chapterId, "panels"] });
       queryClient.invalidateQueries({ queryKey: ["chapter-pages"] });
     },
@@ -57,6 +63,7 @@ export function useExtractSinglePanelDialogues(chapterId: number) {
         data,
       );
       queryClient.invalidateQueries({ queryKey: ["chapters", chapterId, "dialogues"] });
+      refreshMaterials(queryClient);
       queryClient.invalidateQueries({
         queryKey: ["chapters", chapterId, "panels", variables.panelId, "dialogues"],
       });
@@ -70,6 +77,7 @@ export function useUpdatePanelDialogues(chapterId: number, panelId: number) {
     mutationFn: (dialogues: PanelDialogueItem[]) =>
       chapterApi.updatePanelDialogues(chapterId, panelId, dialogues),
     onSuccess: () => {
+      refreshMaterials(queryClient);
       queryClient.invalidateQueries({
         queryKey: ["chapters", chapterId, "panels", panelId, "dialogues"],
       });
@@ -102,6 +110,7 @@ export function useDeleteDialogue(chapterId: number) {
     mutationFn: (dialogueId: number) => chapterApi.deleteDialogue(chapterId, dialogueId),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["chapters", chapterId, "dialogues"] });
+      refreshMaterials(queryClient);
     },
   });
 }

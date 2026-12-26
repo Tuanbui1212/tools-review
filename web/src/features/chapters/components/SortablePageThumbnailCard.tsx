@@ -196,7 +196,14 @@ export function SortablePageThumbnailCard({
               {page.width}×{page.height} • {formatSize(page.file_size_bytes)}
             </span>
 
-            {canEdit && (
+            {canEdit && page.used_by.length > 0 && (
+              <Tooltip
+                title={`Không xoá được: đang dùng trong tư liệu con ${page.used_by.join(", ")}`}
+              >
+                <Tag style={{ margin: 0, fontSize: 11 }}>Đang dùng</Tag>
+              </Tooltip>
+            )}
+            {canEdit && page.used_by.length === 0 && (
               <Popconfirm
                 title={`Xoá Trang ${page.page_number}?`}
                 description="Các trang sau sẽ tự động dồn số lại."

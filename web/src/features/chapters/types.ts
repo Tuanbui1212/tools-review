@@ -3,13 +3,58 @@ export type ChapterStatus = "draft" | "ready" | "processing" | "completed" | "er
 export interface Chapter {
   id: number;
   project_id: number;
+  /** null: tư liệu cha (chapter); có giá trị: tư liệu con */
+  parent_id: number | null;
+  /** Mã hiển thị: cha "1", con "1-C001" */
+  display_id: string;
   chapter_number: number;
   title: string | null;
   status: ChapterStatus;
   total_pages: number;
   created_by_id: number | null;
+  confirmed_at: string | null;
   created_at: string;
   updated_at: string;
+}
+
+/** Tư liệu con đang ở bước nào. Thêm bước mới: thêm ở đây và ở material_service._stage của Main. */
+export type MaterialStage =
+  | "draft"
+  | "ready"
+  | "cutting_panels"
+  | "panels_error"
+  | "panels_done"
+  | "reading_dialogues"
+  | "dialogues_error"
+  | "dialogues_partial"
+  | "dialogues_done";
+
+export const MATERIAL_STAGE_CONFIG: Record<MaterialStage, { label: string; color: string }> = {
+  draft: { label: "Nháp", color: "default" },
+  ready: { label: "Bước 1: Chờ cắt khung", color: "cyan" },
+  cutting_panels: { label: "Bước 1: Đang cắt khung", color: "processing" },
+  panels_error: { label: "Bước 1: Lỗi cắt khung", color: "error" },
+  panels_done: { label: "Bước 1: Đã cắt khung", color: "blue" },
+  reading_dialogues: { label: "Bước 2: Đang đọc thoại", color: "processing" },
+  dialogues_error: { label: "Bước 2: Lỗi đọc thoại", color: "error" },
+  dialogues_partial: { label: "Bước 2: Đọc thoại chưa đủ", color: "warning" },
+  dialogues_done: { label: "Bước 2: Đã đọc thoại", color: "blue" },
+};
+
+export const isStageRunning = (stage: MaterialStage) =>
+  MATERIAL_STAGE_CONFIG[stage]?.color === "processing";
+
+export interface Material extends Chapter {
+  stage: MaterialStage;
+  /** Đã sang bước đọc thoại: không cắt / sửa khung nữa */
+  panels_locked: boolean;
+  created_by_name: string | null;
+  panel_count: number;
+  dialogue_count: number;
+}
+
+export interface ChapterListItem extends Chapter {
+  materials: Material[];
 }
 
 export interface ChapterPage {
@@ -27,6 +72,10 @@ export interface ChapterPage {
   panel_status?: "ok" | "error" | null;
   panel_error?: string | null;
   file_url: string;
+  /** Trang của tư liệu con: lấy từ trang nào của cha */
+  source_page_id: number | null;
+  /** Mã các tư liệu con đã chốt đang dùng ảnh này (không xoá lẻ được) */
+  used_by: string[];
   created_at: string;
 }
 
@@ -46,7 +95,7 @@ export interface ChapterReorderPayload {
 }
 
 export interface ChapterListResponse {
-  items: Chapter[];
+  items: ChapterListItem[];
   total: number;
 }
 
@@ -54,8 +103,8 @@ export const CHAPTER_STATUS_CONFIG: Record<
   ChapterStatus,
   { label: string; color: string }
 > = {
-  draft: { label: "Bản nháp (chưa có ảnh)", color: "default" },
-  ready: { label: "Sẵn sàng xử lý", color: "success" },
+  draft: { label: "Chưa có ảnh", color: "default" },
+  ready: { label: "Đã có ảnh", color: "success" },
   processing: { label: "Đang chạy Pipeline", color: "processing" },
   completed: { label: "Đã hoàn thành", color: "purple" },
   error: { label: "Lỗi xử lý", color: "error" },
@@ -106,6 +155,8 @@ export interface PipelineTask {
   status: "pending" | "processing" | "completed" | "error" | "cancelled";
   progress: number;
   stage_message?: string | null;
+  /** Đầu vào của task; panel_ids / page_ids rỗng = mọi khung / mọi trang */
+  payload?: { panel_ids?: number[] | null; page_ids?: number[] | null } | null;
   result?: any;
   error_message?: string | null;
   /** Task gốc, khi task này do BT-04 tự chạy lại. */
@@ -190,4 +241,22 @@ export interface ProjectGlossary {
   updated_at: string;
 }
 
+/** Trang trong lần cắt đang chạy: đang chờ, đang cắt, hoặc đã có kết quả */
+export type LivePageStatus = LivePageResult | "waiting" | "cutting";
 
+/** Khung trong lần OCR đang chạy: đang chờ, đang đọc, hoặc đã có kết quả */
+export type LivePanelStatus = LivePanelResult | "waiting" | "reading";
+
+/** 1 lần tải ảnh vào chapter (D089) */
+export interface UploadSession {
+  id: number;
+  chapter_id: number;
+  status: "active" | "completed" | "cancelled";
+}
+
+export interface UploadFileResult {
+  key: string;
+  ok: boolean;
+  error: string | null;
+  invalid: boolean;
+}

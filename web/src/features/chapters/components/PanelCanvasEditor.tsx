@@ -28,6 +28,9 @@ interface Props {
   onExtractSinglePage?: () => Promise<void>;
   isExtractingSinglePage?: boolean;
   readingDirection?: "rtl" | "ltr" | "ttb";
+  /** Chỉ xem: ẩn công cụ, không kéo / xoá / vẽ được khung */
+  readOnly?: boolean;
+  onDirtyChange?: (dirty: boolean) => void;
 }
 
 interface EditorBox extends PagePanelItem {
@@ -57,10 +60,14 @@ export const PanelCanvasEditor: React.FC<Props> = ({
   onExtractSinglePage,
   isExtractingSinglePage,
   readingDirection = "rtl",
+  readOnly = false,
+  onDirtyChange,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const [scale, setScale] = useState(1);
-  const [selectedIndex, setSelectedIndex] = useState<number | null>(null);
+  const [pickedIndex, setSelectedIndex] = useState<number | null>(null);
+  // Chỉ xem thì không chọn khung nào: mọi nút xoá, điểm neo của khung đang chọn đều ẩn
+  const selectedIndex = readOnly ? null : pickedIndex;
 
   // Tỷ lệ thực tế vs hiển thị
   const imgWidth = page?.width || 800;
@@ -69,6 +76,11 @@ export const PanelCanvasEditor: React.FC<Props> = ({
   // Chế độ vẽ: 'none' | 'rect' | 'polygon'
   const [drawModeType, setDrawModeType] = useState<"none" | "rect" | "polygon">("none");
   const [activePolygonPoints, setActivePolygonPoints] = useState<[number, number][]>([]);
+  useEffect(() => {
+    if (!readOnly) return;
+    setDrawModeType("none");
+    setActivePolygonPoints([]);
+  }, [readOnly]);
   const [mousePos, setMousePos] = useState<{ x: number; y: number } | null>(null);
 
   // Danh sách boxes cục bộ trên canvas
@@ -99,6 +111,7 @@ export const PanelCanvasEditor: React.FC<Props> = ({
   const pageImage = useMediaImage(page?.file_url);
 
   // Còn thay đổi chưa lưu: trình duyệt hỏi lại trước khi đóng tab / F5 (mất mạng lúc lưu không mất việc)
+  useEffect(() => onDirtyChange?.(hasChanges), [hasChanges, onDirtyChange]);
   useEffect(() => {
     if (!hasChanges) return;
     const warn = (e: BeforeUnloadEvent) => {
@@ -324,6 +337,7 @@ export const PanelCanvasEditor: React.FC<Props> = ({
   // Hệ thống phím tắt bàn phím toàn diện (Undo, Redo, Copy, Cut, Paste, Duplicate, Nudge, Delete, Esc, R, P)
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (readOnly) return;
       // Tab khác đang mở (antd giữ component này nhưng ẩn đi): không bắt phím, nếu không Delete /
       // Ctrl+C ở tab Lời thoại sẽ xoá khung ngầm hoặc chặn sao chép chữ
       if (!containerRef.current || containerRef.current.offsetParent === null) return;
@@ -444,6 +458,7 @@ export const PanelCanvasEditor: React.FC<Props> = ({
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [
+    readOnly,
     selectedIndex,
     historyIndex,
     history,
@@ -542,6 +557,7 @@ export const PanelCanvasEditor: React.FC<Props> = ({
   };
 
   const handleMouseDownOnCanvas = (e: React.MouseEvent) => {
+    if (readOnly) return;
     if (!containerRef.current) return;
     const rect = containerRef.current.getBoundingClientRect();
     const mouseX = Math.round((e.clientX - rect.left) / scale);
@@ -594,6 +610,7 @@ export const PanelCanvasEditor: React.FC<Props> = ({
 
   const handleMouseDownOnBox = (e: React.MouseEvent, index: number, mode: DragMode) => {
     e.stopPropagation();
+    if (readOnly) return;
     if (!containerRef.current) return;
     const rect = containerRef.current.getBoundingClientRect();
     const mouseX = (e.clientX - rect.left) / scale;
@@ -804,6 +821,7 @@ export const PanelCanvasEditor: React.FC<Props> = ({
             {/* Vạch ngăn cách */}
             <span style={{ width: 1, height: 16, background: "#383838", margin: "0 2px" }} />
 
+            {!readOnly && (<>
             {/* Nhóm Hoàn tác / Làm lại */}
             <Tooltip title="Hoàn tác (Ctrl+Z)">
               <Button
@@ -954,6 +972,7 @@ export const PanelCanvasEditor: React.FC<Props> = ({
             >
               Lưu toạ độ
             </Button>
+            </>)}
 
             {/* Vạch ngăn cách */}
             <span style={{ width: 1, height: 16, background: "#383838", margin: "0 2px" }} />
@@ -1086,9 +1105,10 @@ export const PanelCanvasEditor: React.FC<Props> = ({
                   fill={bgColor}
                   stroke={borderColor}
                   strokeWidth={2}
-                  style={{ pointerEvents: "all", cursor: "move" }}
+                  style={{ pointerEvents: "all", cursor: readOnly ? "default" : "move" }}
                   onMouseDown={(e) => {
                     e.stopPropagation();
+                    if (readOnly) return;
                     setSelectedIndex(idx);
                     setDragMode("polygon-move");
                     setOrigPolygonPoints([...box.polygon_points!]);
@@ -1231,7 +1251,7 @@ export const PanelCanvasEditor: React.FC<Props> = ({
                 height: box.bbox_height * scale,
                 border: `2px solid ${borderColor}`,
                 backgroundColor: bgColor,
-                cursor: "move",
+                cursor: readOnly ? "default" : "move",
                 boxSizing: "border-box",
                 zIndex: isSelected ? 10 : 2,
               }}

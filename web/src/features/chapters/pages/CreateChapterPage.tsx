@@ -1,11 +1,9 @@
 import {
-  ApiError,
   errorMessage,
   LoadError,
   shouldShowLoadError,
   UploadCloudIcon,
 } from "@crt/shared";
-import { useQueryClient } from "@tanstack/react-query";
 import {
   closestCenter,
   DndContext,
@@ -22,14 +20,12 @@ import {
   sortableKeyboardCoordinates,
 } from "@dnd-kit/sortable";
 import {
-  Alert,
   Button,
   Card,
   Col,
   Input,
   InputNumber,
   message,
-  Progress,
   Row,
   Spin,
   Upload,
@@ -39,15 +35,16 @@ import { useEffect, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 
 import { useProject } from "../../projects/hooks/useProjects";
-import {
-  SortablePreviewImageCard,
-  type PreviewImageItem,
-} from "../components/SortablePreviewImageCard";
+import { SortablePreviewImageCard } from "../components/SortablePreviewImageCard";
 import {
   useCreateChapter,
   useNextChapterNumber,
+  useRefreshChapter,
 } from "../hooks/useChapters";
-import { chapterApi, uploadProgressText } from "../api/chapterApi";
+import { useImageUpload } from "../hooks/useImageUpload";
+import { chapterApi, sortFilesByName } from "../api/chapterApi";
+import { UploadProgress } from "../components/UploadProgress";
+import { UploadStatusSummary } from "../components/UploadStatusTag";
 
 const { Dragger } = Upload;
 
@@ -58,30 +55,35 @@ export function CreateChapterPage() {
 
   const projectQuery = useProject(projectId);
   const nextNumberQuery = useNextChapterNumber(projectId);
-  const queryClient = useQueryClient();
 
   const [chapterNumber, setChapterNumber] = useState<number | null>(null);
   const [title, setTitle] = useState("");
-  const [images, setImages] = useState<PreviewImageItem[]>([]);
-  const [isSaving, setIsSaving] = useState(false);
-  const [saveProgress, setSaveProgress] = useState<number>(0);
-  const [saveStatusText, setSaveStatusText] = useState<string>("");
-  const abortControllerRef = useRef<AbortController | null>(null);
+  const [creatingEmpty, setCreatingEmpty] = useState(false);
+  const refreshChapter = useRefreshChapter(projectId);
 
-  // Cảnh báo người dùng nếu cố F5 hoặc đóng tab khi đang tải ảnh
+  // Chapter được tạo cùng lần tải ảnh: huỷ hoặc rời trang thì Main bỏ luôn chapter (D089)
+  const upload = useImageUpload({
+    open: (total) =>
+      chapterApi.startChapterUpload(
+        projectId,
+        { chapter_number: chapterNumber ?? 0, title: title.trim() || null },
+        total,
+      ),
+    idleWhenOpenFails: true,
+    onDone: (count) => {
+      message.success(`Đã tạo Chapter ${chapterNumber} với ${count} trang`);
+      refreshChapter();
+      navigate(`/projects/${projectId}`);
+    },
+  });
+  const images = upload.items;
+  const started = upload.phase !== "idle";
+  const isSaving = started || creatingEmpty;
+
+  // Chưa mở được lần tải (trùng số chapter, mất mạng...): báo lỗi, sửa rồi bấm Lưu lại
   useEffect(() => {
-    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
-      if (isSaving) {
-        e.preventDefault();
-        e.returnValue = "Hệ thống đang tải ảnh lên Google Drive 5TB, bạn có chắc chắn muốn rời khỏi trang?";
-        return e.returnValue;
-      }
-    };
-    window.addEventListener("beforeunload", handleBeforeUnload);
-    return () => {
-      window.removeEventListener("beforeunload", handleBeforeUnload);
-    };
-  }, [isSaving]);
+    if (upload.phase === "idle" && upload.failure) message.error(upload.failure);
+  }, [upload.phase, upload.failure]);
 
   const createChapterMutation = useCreateChapter(projectId);
 
@@ -94,14 +96,6 @@ export function CreateChapterPage() {
     numberFilledRef.current = true;
     setChapterNumber((prev) => prev ?? nextChapterNumber);
   }, [nextChapterNumber]);
-
-  // Rời trang: trả lại bộ nhớ của các ảnh xem trước
-  const imagesRef = useRef(images);
-  imagesRef.current = images;
-  useEffect(
-    () => () => imagesRef.current.forEach((img) => URL.revokeObjectURL(img.previewUrl)),
-    [],
-  );
 
   // Cấu hình cảm biến DND
   const sensors = useSensors(
@@ -119,7 +113,7 @@ export function CreateChapterPage() {
     const { active, over } = event;
     if (!over || active.id === over.id) return;
 
-    setImages((prev) => {
+    upload.setItems((prev) => {
       const oldIndex = prev.findIndex((item) => item.id === active.id);
       const newIndex = prev.findIndex((item) => item.id === over.id);
       if (oldIndex === -1 || newIndex === -1) return prev;
@@ -135,19 +129,8 @@ export function CreateChapterPage() {
     batchFilesRef.current = [];
     if (!files.length) return;
 
-    // Sắp xếp tên file tự nhiên trước khi đưa vào preview
-    const sorted = [...files].sort((a, b) =>
-      a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: "base" })
-    );
-
-    const newItems: PreviewImageItem[] = sorted.map((file) => ({
-      id: `${file.name}-${file.size}-${Date.now()}-${Math.random()}`,
-      file,
-      previewUrl: URL.createObjectURL(file),
-    }));
-
-    setImages((prev) => [...prev, ...newItems]);
-    message.success(`Đã thêm ${newItems.length} ảnh vào danh sách xem trước`);
+    upload.add(sortFilesByName(files));
+    message.success(`Đã thêm ${files.length} ảnh vào danh sách xem trước`);
   };
 
   const handleBeforeUpload = (file: UploadFile) => {
@@ -166,22 +149,14 @@ export function CreateChapterPage() {
     return false;
   };
 
-  const handleRemoveImage = (id: string) => {
-    setImages((prev) => {
-      const target = prev.find((item) => item.id === id);
-      if (target) {
-        URL.revokeObjectURL(target.previewUrl);
-      }
-      return prev.filter((item) => item.id !== id);
-    });
-  };
-
-  const handleCancelSave = () => {
-    if (abortControllerRef.current) {
-      abortControllerRef.current.abort();
-      abortControllerRef.current = null;
-      message.info("Đã gửi yêu cầu hủy tải lên");
+  const handleCancel = async () => {
+    try {
+      await upload.cancel();
+      message.info("Đã huỷ, chapter chưa được tạo");
+    } catch (err) {
+      message.error(errorMessage(err));
     }
+    refreshChapter();
   };
 
   const handleSave = async () => {
@@ -189,94 +164,21 @@ export function CreateChapterPage() {
       message.error("Vui lòng nhập số thứ tự chapter (>= 1)");
       return;
     }
-
-    setIsSaving(true);
-    setSaveProgress(0);
-    setSaveStatusText("Đang khởi tạo chapter và thư mục lưu trữ trên hệ thống...");
-
-    const abortController = new AbortController();
-    abortControllerRef.current = abortController;
-
-    let createdChapterId: number | null = null;
-
+    if (images.length > 0) {
+      void upload.run();
+      return;
+    }
+    setCreatingEmpty(true);
     try {
-      // 1. Tạo Chapter trước (Backend tự động khởi tạo sẵn thư mục trên Google Drive hoặc Local)
-      const newChap = await createChapterMutation.mutateAsync({
+      await createChapterMutation.mutateAsync({
         chapter_number: chapterNumber,
         title: title.trim() || null,
       });
-      createdChapterId = newChap.id;
-
-      // Nếu không đính kèm ảnh: hoàn tất ngay sau khi đã tạo sẵn thư mục
-      if (images.length === 0) {
-        setSaveProgress(100);
-        message.success(`Đã tạo Chapter ${chapterNumber} và khởi tạo sẵn thư mục lưu trữ trên Google Drive!`);
-        navigate(`/projects/${projectId}`);
-        return;
-      }
-
-      // 2. Upload theo ĐÚNG thứ tự người dùng đã kéo thả, chia nhiều lượt nhỏ: tiến độ
-      //    "Đã lưu X/N trang" tính cả chặng Main lưu lên Google Drive (không đứng ở 99%).
-      const orderedFiles = images.map((img) => img.file);
-      const totalBytes = orderedFiles.reduce((acc, f) => acc + f.size, 0);
-      const totalMbStr = (totalBytes / (1024 * 1024)).toFixed(1);
-
-      setSaveStatusText(`Bắt đầu tải lên ${orderedFiles.length} trang ảnh (${totalMbStr} MB)...`);
-
-      try {
-        await chapterApi.uploadImagesInBatches(newChap.id, orderedFiles, {
-          order: "as_given",
-          signal: abortController.signal,
-          onProgress: (p) => {
-            setSaveProgress(p.percent);
-            setSaveStatusText(uploadProgressText(p));
-          },
-        });
-      } catch (uploadErr) {
-        // Rollback an toàn: nếu người dùng hủy hoặc upload lỗi, xóa chapter rỗng vừa tạo để không kẹt số thứ tự
-        if (createdChapterId) {
-          try {
-            await chapterApi.delete(createdChapterId);
-          } catch {
-            // Mất mạng nên cũng không xoá được: nói đúng sự thật, tránh lưu lại rồi bị báo trùng số
-            throw new ApiError(
-              0,
-              "rollback_failed",
-              `Tải ảnh lỗi và chưa xoá được Chapter ${chapterNumber} vừa tạo. Mở danh sách tập truyện để tải tiếp ảnh hoặc xoá chapter này. (${errorMessage(uploadErr)})`,
-            );
-          } finally {
-            void queryClient.invalidateQueries({ queryKey: ["projects", projectId, "chapters"] });
-          }
-        }
-        if (uploadErr instanceof ApiError && uploadErr.code === "upload_partial") {
-          // Lỗi giữa chừng: chapter vừa tạo đã bị huỷ (kể cả các trang đã lưu) -> nói rõ
-          throw new ApiError(
-            uploadErr.status,
-            uploadErr.code,
-            `Chưa tạo được chapter, hãy lưu lại. ${uploadErr.message}`,
-            uploadErr.details,
-          );
-        }
-        throw uploadErr;
-      }
-
-      setSaveProgress(100);
-      setSaveStatusText("Hoàn thành! Đang chuyển hướng...");
-      message.success(`Đã tạo Chapter ${chapterNumber} và lưu trữ ${orderedFiles.length} trang thành công lên Google Drive!`);
-
-      // Chuyển về màn hình danh sách chapter của dự án
+      message.success(`Đã tạo Chapter ${chapterNumber}, chưa có ảnh`);
       navigate(`/projects/${projectId}`);
-    } catch (err: unknown) {
-      if ((err as { name?: string })?.name === "AbortError") {
-        message.warning("Bạn đã hủy lưu chapter. Đã dọn dẹp dữ liệu dở dang.");
-      } else {
-        message.error(errorMessage(err));
-      }
-      setIsSaving(false);
-      setSaveProgress(0);
-      setSaveStatusText("");
-    } finally {
-      abortControllerRef.current = null;
+    } catch (err) {
+      message.error(errorMessage(err));
+      setCreatingEmpty(false);
     }
   };
 
@@ -315,14 +217,13 @@ export function CreateChapterPage() {
       >
         <Button
           onClick={() => navigate(`/projects/${projectId}`)}
-          disabled={isSaving}
+          disabled={creatingEmpty}
           style={{
             display: "inline-flex",
             alignItems: "center",
             gap: 6,
             background: "rgba(255, 255, 255, 0.05)",
             border: "1px solid var(--crt-border)",
-            opacity: isSaving ? 0.5 : 1,
           }}
         >
           ← Quay lại
@@ -341,22 +242,11 @@ export function CreateChapterPage() {
         </h1>
 
         <div style={{ display: "flex", gap: 10, alignItems: "center" }}>
-          {isSaving && (
-            <Button
-              danger
-              onClick={handleCancelSave}
-              style={{
-                height: 38,
-                fontWeight: 500,
-              }}
-            >
-              Hủy lưu
-            </Button>
-          )}
           <Button
             type="primary"
             onClick={handleSave}
-            loading={isSaving}
+            loading={creatingEmpty || upload.phase === "running" || upload.phase === "finishing"}
+            disabled={isSaving}
             style={{
               background: "#52c41a",
               borderColor: "#52c41a",
@@ -365,36 +255,12 @@ export function CreateChapterPage() {
               padding: "0 22px",
             }}
           >
-            {isSaving ? "Đang lưu..." : "Lưu chapter"}
+            {isSaving && upload.phase !== "paused" ? "Đang lưu..." : "Lưu chapter"}
           </Button>
         </div>
       </div>
 
-      {isSaving && (
-        <div style={{ marginBottom: 20 }}>
-          <Alert
-            type="info"
-            showIcon
-            message={
-              <div>
-                <div style={{ fontWeight: 600, fontSize: 14, marginBottom: 4 }}>
-                  {saveStatusText || "Đang xử lý..."}
-                </div>
-                <Progress
-                  percent={saveProgress}
-                  status="active"
-                  strokeColor={{
-                    "0%": "#108ee9",
-                    "100%": "#52c41a",
-                  }}
-                  format={(percent) => `${percent}%`}
-                  style={{ marginTop: 4 }}
-                />
-              </div>
-            }
-          />
-        </div>
-      )}
+      <UploadProgress upload={upload} onCancel={() => void handleCancel()} />
 
       {/* Bố cục 2 cột */}
       <Row gutter={[24, 24]}>
@@ -429,6 +295,7 @@ export function CreateChapterPage() {
                 <InputNumber
                   min={1}
                   precision={0}
+                  disabled={isSaving}
                   value={chapterNumber}
                   onChange={(val) => setChapterNumber(val)}
                   style={{
@@ -457,6 +324,7 @@ export function CreateChapterPage() {
                 </label>
                 <Input
                   value={title}
+                  disabled={isSaving}
                   onChange={(e) => setTitle(e.target.value)}
                   placeholder="Hãy nhập nội dung"
                   style={{ height: 42, borderRadius: 8, fontSize: 14 }}
@@ -480,6 +348,7 @@ export function CreateChapterPage() {
                   multiple
                   accept="image/png,image/jpeg,image/jpg,image/webp,.png,.jpg,.jpeg,.webp"
                   beforeUpload={handleBeforeUpload}
+                  disabled={creatingEmpty || upload.phase === "finishing"}
                   showUploadList={false}
                   style={{
                     padding: "20px 12px",
@@ -578,6 +447,10 @@ export function CreateChapterPage() {
                 </div>
               </div>
             ) : (
+              <>
+              <div style={{ marginBottom: 12 }}>
+                <UploadStatusSummary statuses={images.map((img) => img.status)} />
+              </div>
               <DndContext
                 sensors={sensors}
                 collisionDetection={closestCenter}
@@ -599,12 +472,13 @@ export function CreateChapterPage() {
                         key={img.id}
                         item={img}
                         index={index}
-                        onRemove={handleRemoveImage}
+                        upload={upload}
                       />
                     ))}
                   </div>
                 </SortableContext>
               </DndContext>
+              </>
             )}
           </Card>
         </Col>

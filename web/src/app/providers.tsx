@@ -1,7 +1,7 @@
 import { AuthProvider, isClientError, setStaleStateListener, StudioThemeProvider } from "@crt/shared";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { useEffect, type ReactNode } from "react";
-import { BrowserRouter } from "react-router-dom";
+import { useEffect, useState, type ReactNode } from "react";
+import { createBrowserRouter, RouterProvider } from "react-router-dom";
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -41,14 +41,23 @@ function StaleStateSync({ children }: { children: ReactNode }) {
 }
 
 export function AppProviders({ children }: { children: ReactNode }) {
-  return (
-    <StudioThemeProvider>
-      <QueryClientProvider client={queryClient}>
-        <BrowserRouter>
+  // Data router (không phải BrowserRouter): useBlocker cần nó để hỏi lại khi rời trang đang tải ảnh
+  const [router] = useState(() =>
+    createBrowserRouter([
+      {
+        path: "*",
+        element: (
           <AuthProvider client="web">
             <StaleStateSync>{children}</StaleStateSync>
           </AuthProvider>
-        </BrowserRouter>
+        ),
+      },
+    ]),
+  );
+  return (
+    <StudioThemeProvider>
+      <QueryClientProvider client={queryClient}>
+        <RouterProvider router={router} />
       </QueryClientProvider>
     </StudioThemeProvider>
   );

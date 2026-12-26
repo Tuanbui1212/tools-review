@@ -1,7 +1,6 @@
 import {
   LoadingOutlined,
   ScissorOutlined,
-  SortAscendingOutlined,
 } from "@ant-design/icons";
 import {
   closestCenter,
@@ -21,9 +20,7 @@ import {
   Button,
   Card,
   Col,
-  Dropdown,
   Empty,
-  type MenuProps,
   message,
   Modal,
   Popconfirm,
@@ -39,7 +36,7 @@ import React, { useCallback, useEffect, useMemo, useState } from "react";
 
 import { useProject } from "../../projects/hooks/useProjects";
 import { chapterApi } from "../api/chapterApi";
-import { CHAPTER_QUERY_KEYS, useReorderPages } from "../hooks/useChapters";
+import { CHAPTER_QUERY_KEYS } from "../hooks/useChapters";
 import { useChapterDialogues } from "../hooks/useDialogues";
 import {
   useChapterPanels,
@@ -57,12 +54,14 @@ import type {
   ChapterPage,
   ChapterPanel,
   LivePageResult,
+  LivePageStatus,
   PagePanelItem,
   PipelineTask,
 } from "../types";
 import { PanelCanvasEditor } from "./PanelCanvasEditor";
 import { PanelLivePreview } from "./PanelLivePreview";
-import { SortablePageFilmstripItem } from "./SortablePageFilmstripItem";
+import { UploadStatusSummary, type UploadStatus } from "./UploadStatusTag";
+import { PageFilmstripItem } from "./PageFilmstripItem";
 import { SortablePanelCard } from "./SortablePanelCard";
 
 const { Text } = Typography;
@@ -139,7 +138,7 @@ export const ChapterPanelsTab: React.FC<Props> = ({ chapter, pages, canEdit, onD
           ? `${action} có thể xoá câu thoại (chưa tải được danh sách câu thoại)`
           : `${action} sẽ xoá ${count} câu thoại`,
         content:
-          "Các câu thoại đã nhận diện / chỉnh sửa ở bước Lời thoại (Module 06) của những khung tranh này sẽ bị xoá và không khôi phục được. Tiếp tục?",
+          "Các câu thoại đã nhận diện / chỉnh sửa ở bước Lời thoại của những khung tranh này sẽ bị xoá và không khôi phục được. Tiếp tục?",
         okText: "Vẫn tiếp tục",
         okButtonProps: { danger: true },
         cancelText: "Huỷ",
@@ -154,104 +153,12 @@ export const ChapterPanelsTab: React.FC<Props> = ({ chapter, pages, canEdit, onD
   const extractSinglePageMutation = useExtractPagePanels(chapter.id, selectedPageId);
   const updatePageMutation = useUpdatePagePanels(selectedPageId || 0, chapter.id);
   const reorderMutation = useReorderPanels(chapter.id);
-  const reorderPagesMutation = useReorderPages(chapter.id);
-
-  // Danh sách trang cục bộ (local state phục vụ kéo thả & sắp xếp)
-  const [localPages, setLocalPages] = useState<ChapterPage[]>([]);
-  const [hasPageOrderChanged, setHasPageOrderChanged] = useState(false);
-
-  useEffect(() => {
-    setLocalPages(pages);
-    setHasPageOrderChanged(false);
-  }, [pages]);
-
-  // Cấu hình Sensor kéo thả cho pages
-  const pageSensors = useSensors(
-    useSensor(PointerSensor, {
-      activationConstraint: {
-        distance: 5,
-      },
-    })
-  );
-
-  const handleSavePageOrder = async () => {
-    const pageIds = localPages.map((p) => p.id);
-    try {
-      await reorderPagesMutation.mutateAsync(pageIds);
-      message.success("Đã lưu thứ tự các trang thành công!");
-      setHasPageOrderChanged(false);
-      queryClient.invalidateQueries({ queryKey: CHAPTER_QUERY_KEYS.pages(chapter.id) });
-      queryClient.invalidateQueries({ queryKey: ["chapters", chapter.id, "panels"] });
-      refetchChapterPanels();
-    } catch (err) {
-      message.error(`Lỗi khi lưu thứ tự trang: ${errorMessage(err)}`);
-    }
-  };
-
-  const handleResetPageOrder = () => {
-    setLocalPages(pages);
-    setHasPageOrderChanged(false);
-  };
-
-  const handleMovePage = (fromIndex: number, toIndex: number) => {
-    if (toIndex < 0 || toIndex >= localPages.length) return;
-    const updated = arrayMove(localPages, fromIndex, toIndex).map((p, idx) => ({
-      ...p,
-      page_number: idx + 1,
-    }));
-    setLocalPages(updated);
-    setHasPageOrderChanged(true);
-  };
-
-  const handleDragEndPages = (event: DragEndEvent) => {
-    const { active, over } = event;
-    if (over && active.id !== over.id) {
-      const oldIndex = localPages.findIndex((p) => p.id === active.id);
-      const newIndex = localPages.findIndex((p) => p.id === over.id);
-      if (oldIndex !== -1 && newIndex !== -1) {
-        const updated = arrayMove(localPages, oldIndex, newIndex).map((p, idx) => ({
-          ...p,
-          page_number: idx + 1,
-        }));
-        setLocalPages(updated);
-        setHasPageOrderChanged(true);
-      }
-    }
-  };
-
-  // Menu sắp xếp nhanh danh sách trang
-  const pageSortMenuItems: MenuProps["items"] = [
-    {
-      key: "natural",
-      label: "Tự nhiên theo tên file gốc (1, 2, 10...)",
-      onClick: () => {
-        const sorted = [...localPages]
-          .sort((a, b) =>
-            (a.original_filename || "").localeCompare(b.original_filename || "", undefined, {
-              numeric: true,
-              sensitivity: "base",
-            })
-          )
-          .map((p, idx) => ({ ...p, page_number: idx + 1 }));
-        setLocalPages(sorted);
-        setHasPageOrderChanged(true);
-      },
-    },
-    {
-      key: "reverse",
-      label: "Đảo ngược thứ tự (Trang cuối lên đầu)",
-      onClick: () => {
-        const reversed = [...localPages].reverse().map((p, idx) => ({ ...p, page_number: idx + 1 }));
-        setLocalPages(reversed);
-        setHasPageOrderChanged(true);
-      },
-    },
-  ];
 
   // Danh sách panel trang đang chọn (local state phục vụ kéo thả)
   const [localPanels, setLocalPanels] = useState<ChapterPanel[]>([]);
   const [hasPanelOrderChanged, setHasPanelOrderChanged] = useState(false);
-  const dirty = hasPageOrderChanged || hasPanelOrderChanged;
+  const [editorDirty, setEditorDirty] = useState(false);
+  const dirty = hasPanelOrderChanged || editorDirty;
   useEffect(() => onDirtyChange?.(dirty), [dirty, onDirtyChange]);
 
   useEffect(() => {
@@ -400,14 +307,36 @@ export const ChapterPanelsTab: React.FC<Props> = ({ chapter, pages, canEdit, onD
 
   // Kết quả từng trang gửi kèm tiến độ khi đang cắt (bản xem trước, chưa lưu DB)
   const liveResult = isProcessing && taskProgress?.result?.live ? taskProgress.result : null;
+  // Vừa tải lại trang thì chưa biết lần cắt gồm trang nào: lấy từ đầu vào đã lưu của task
+  const resumedTask = activeTaskId && lastExtract?.task_id === activeTaskId ? lastExtract : null;
   const liveByPage = useMemo(() => {
-    const map = new Map<number, LivePageResult | "waiting">();
+    const map = new Map<number, LivePageStatus>();
     if (!isProcessing) return map;
-    const ids: number[] = liveResult?.run_page_ids ?? runPageIds;
+    const ids: number[] =
+      liveResult?.run_page_ids ??
+      (runPageIds.length > 0
+        ? runPageIds
+        : resumedTask
+          ? (resumedTask.payload?.page_ids ?? pages.map((p) => p.id))
+          : []);
     for (const id of ids) map.set(id, "waiting");
     for (const p of (liveResult?.pages ?? []) as LivePageResult[]) map.set(p.page_id, p);
+    // Worker nhận trang theo thứ tự, `parallel` trang cùng lúc: đó là các trang đầu tiên chưa xong
+    if (liveResult) {
+      const cutting = ids.filter((id) => map.get(id) === "waiting").slice(0, liveResult.parallel ?? 1);
+      for (const id of cutting) map.set(id, "cutting");
+    }
     return map;
-  }, [isProcessing, liveResult, runPageIds]);
+  }, [isProcessing, liveResult, runPageIds, resumedTask, pages]);
+  const liveStatuses = useMemo(
+    () =>
+      [...liveByPage.values()].map((v): UploadStatus => {
+        if (v === "cutting") return "uploading";
+        if (v === "waiting") return "waiting";
+        return v.status === "ok" ? "done" : "error";
+      }),
+    [liveByPage],
+  );
   const selectedLive = selectedPage ? liveByPage.get(selectedPage.id) : undefined;
 
   const handleRetryFailedPages = async () => {
@@ -489,9 +418,6 @@ export const ChapterPanelsTab: React.FC<Props> = ({ chapter, pages, canEdit, onD
         <Row justify="space-between" align="middle" gutter={[16, 16]}>
           <Col>
             <Space size="middle" wrap>
-              <span style={{ fontWeight: 600, fontSize: 16 }}>
-                Cắt khung tranh (Module 05)
-              </span>
               <Tag color="blue">{pages.length} trang ảnh</Tag>
               <Tag color="purple">{chapterPanels.length} khung đã nhận diện</Tag>
               {selectedPage && (
@@ -519,7 +445,7 @@ export const ChapterPanelsTab: React.FC<Props> = ({ chapter, pages, canEdit, onD
                     chapterPanels.length > 0
                       ? `Hệ thống sẽ chạy lại thuật toán OpenCV và ghi đè lại toàn bộ khung tranh của ${pages.length} trang.${
                           chapterDialogues.length > 0
-                            ? ` ⚠ Toàn bộ ${chapterDialogues.length} câu thoại (Module 06) sẽ bị xoá.`
+                            ? ` ⚠ Toàn bộ ${chapterDialogues.length} câu thoại sẽ bị xoá.`
                             : ""
                         }`
                       : `Hệ thống sẽ chạy thuật toán OpenCV nhận diện và crop từng khung tranh của ${pages.length} trang.`
@@ -527,13 +453,13 @@ export const ChapterPanelsTab: React.FC<Props> = ({ chapter, pages, canEdit, onD
                   onConfirm={handleStartExtraction}
                   okText={chapterPanels.length > 0 ? "Cắt lại" : "Bắt đầu"}
                   cancelText="Huỷ"
-                  disabled={!canEdit || isProcessing || pages.length === 0}
+                  disabled={isProcessing || pages.length === 0}
                 >
                   <Button
                     type="primary"
                     icon={isProcessing ? <LoadingOutlined /> : <ScissorOutlined />}
                     loading={isProcessing}
-                    disabled={!canEdit || pages.length === 0}
+                    disabled={pages.length === 0}
                     style={{
                       background: "linear-gradient(135deg, #ff7a18 0%, #af002d 100%)",
                       border: "none",
@@ -594,6 +520,9 @@ export const ChapterPanelsTab: React.FC<Props> = ({ chapter, pages, canEdit, onD
                     status="active"
                     strokeColor={{ "0%": "#108ee9", "100%": "#87d068" }}
                   />
+                  {liveStatuses.length > 0 && (
+                    <UploadStatusSummary statuses={liveStatuses} activeLabel="Đang cắt" />
+                  )}
                 </div>
               }
             />
@@ -641,74 +570,30 @@ export const ChapterPanelsTab: React.FC<Props> = ({ chapter, pages, canEdit, onD
 
       {/* 2. Khu vực làm việc chính (3 Cột) */}
       <Row gutter={16} style={{ minHeight: "72vh" }}>
-        {/* Cột trái: Cuộn danh sách trang truyện (Filmstrip - Hỗ trợ kéo thả & đổi thứ tự trang) */}
+        {/* Cột trái: Cuộn danh sách trang truyện (thứ tự cố định từ lúc chốt) */}
         <Col span={5}>
           <Card
             title="Danh sách trang"
-            extra={
-              <Space size={4}>
-                {hasPageOrderChanged && (
-                  <>
-                    <Button size="small" onClick={handleResetPageOrder}>
-                      Huỷ
-                    </Button>
-                    <Button
-                      size="small"
-                      type="primary"
-                      loading={reorderPagesMutation.isPending}
-                      onClick={handleSavePageOrder}
-                    >
-                      Lưu trang
-                    </Button>
-                  </>
-                )}
-                {canEdit && (
-                  <Dropdown menu={{ items: pageSortMenuItems }} trigger={["click"]}>
-                    <Button size="small" icon={<SortAscendingOutlined />} title="Sắp xếp nhanh">
-                      Xếp
-                    </Button>
-                  </Dropdown>
-                )}
-              </Space>
-            }
             bodyStyle={{ padding: 8, maxHeight: "72vh", overflowY: "auto" }}
           >
             <div>
-              {localPages.length === 0 ? (
+              {pages.length === 0 ? (
                 <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="Chưa có trang ảnh nào" />
               ) : (
-                <DndContext
-                  id="pages-dnd-context"
-                  sensors={pageSensors}
-                  collisionDetection={closestCenter}
-                  onDragEnd={handleDragEndPages}
-                >
-                  <SortableContext
-                    items={localPages.map((p) => p.id)}
-                    strategy={verticalListSortingStrategy}
-                  >
-                    {localPages.map((p, idx) => {
-                      const isSelected = p.id === selectedPageId;
-                      const panelCount = panelCountByPage.get(p.id) || 0;
-                      return (
-                        <SortablePageFilmstripItem
-                          key={p.id}
-                          page={p}
-                          isSelected={isSelected}
-                          panelCount={panelCount}
-                          index={idx}
-                          total={localPages.length}
-                          chapterId={chapter.id}
-                          canEdit={canEdit}
-                          onSelect={() => setSelectedPageId(p.id)}
-                          onMoveUp={() => handleMovePage(idx, idx - 1)}
-                          onMoveDown={() => handleMovePage(idx, idx + 1)}
-                          liveStatus={liveByPage.get(p.id)}
-                        />
-                      );
-                    })}
-                  </SortableContext>
-                </DndContext>
+                pages.map((p) => (
+                  <PageFilmstripItem
+                    key={p.id}
+                    page={p}
+                    isSelected={p.id === selectedPageId}
+                    panelCount={panelCountByPage.get(p.id) || 0}
+                    onSelect={() => setSelectedPageId(p.id)}
+                    liveStatus={
+                      extractSinglePageMutation.isPending && p.id === selectedPageId
+                        ? "cutting"
+                        : liveByPage.get(p.id)
+                    }
+                  />
+                ))
               )}
             </div>
           </Card>
@@ -718,7 +603,7 @@ export const ChapterPanelsTab: React.FC<Props> = ({ chapter, pages, canEdit, onD
         <Col span={14}>
           {selectedPage && selectedLive ? (
             // Đang cắt cả chapter: xem khung mới của trang ngay khi trang đó xong
-            <PanelLivePreview page={selectedPage} live={selectedLive === "waiting" ? null : selectedLive} />
+            <PanelLivePreview page={selectedPage} live={typeof selectedLive === "object" ? selectedLive : null} cutting={selectedLive === "cutting"} />
           ) : (
             <PanelCanvasEditor
               page={selectedPage}
@@ -728,6 +613,8 @@ export const ChapterPanelsTab: React.FC<Props> = ({ chapter, pages, canEdit, onD
               onExtractSinglePage={handleExtractSinglePage}
               isExtractingSinglePage={extractSinglePageMutation.isPending}
               readingDirection={project?.reading_direction}
+              readOnly={!canEdit}
+              onDirtyChange={setEditorDirty}
             />
           )}
         </Col>

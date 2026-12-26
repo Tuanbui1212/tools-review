@@ -29,30 +29,31 @@ import {
   Input,
   message,
   Popconfirm,
-  Progress,
   Row,
   Spin,
-  Tabs,
   Tag,
   Upload,
 } from "antd";
 import type { UploadFile } from "antd/es/upload/interface";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { Navigate, useNavigate, useParams } from "react-router-dom";
 
 import { useProject } from "../../projects/hooks/useProjects";
-import { uploadProgressText } from "../api/chapterApi";
-import { ChapterDialoguesTab } from "../components/ChapterDialoguesTab";
-import { ChapterPanelsTab } from "../components/ChapterPanelsTab";
+import { chapterApi, sortFilesByName } from "../api/chapterApi";
+import { MaterialStageTag } from "../components/MaterialStageTag";
+import { PageSelectGrid, SelectAllCheckbox } from "../components/PageSelectGrid";
 import { SortablePageThumbnailCard } from "../components/SortablePageThumbnailCard";
+import { UploadItemError, UploadProgress } from "../components/UploadProgress";
+import { UploadStatusSummary, UploadStatusTag } from "../components/UploadStatusTag";
 import {
   useChapter,
   useChapterPages,
   useClearAllPages,
+  useRefreshChapter,
   useReorderPages,
-  useUpdateChapter,
-  useUploadImages,
 } from "../hooks/useChapters";
+import { useImageUpload } from "../hooks/useImageUpload";
+import { useCreateMaterial, useMaterials } from "../hooks/useMaterials";
 import { CHAPTER_STATUS_CONFIG, type ChapterPage } from "../types";
 
 const { Dragger } = Upload;
@@ -79,60 +80,50 @@ export function ChapterPagesPage() {
   const chapter = chapterQuery.data;
   const originalPages = pagesQuery.data ?? NO_PAGES;
 
-  // Quản lý Tab qua URL query param (?tab=panels)
-  const [searchParams, setSearchParams] = useSearchParams();
-  const currentTab = searchParams.get("tab") || "pages";
-
-  const handleTabChange = (key: string) => {
-    setSearchParams(
-      (prev) => {
-        const next = new URLSearchParams(prev);
-        if (key === "pages") {
-          next.delete("tab");
-        } else {
-          next.set("tab", key);
-        }
-        return next;
-      },
-      { replace: true }
-    );
-  };
-
   // State lưu thứ tự trang đang thao tác
   const [localPages, setLocalPages] = useState<ChapterPage[]>([]);
   const [hasOrderChanged, setHasOrderChanged] = useState(false);
-
-  // State sửa nhanh tiêu đề
-  const [editingTitle, setEditingTitle] = useState("");
-  const [isEditingTitle, setIsEditingTitle] = useState(false);
 
   useEffect(() => {
     setLocalPages(originalPages);
     setHasOrderChanged(false);
   }, [originalPages]);
 
-  useEffect(() => {
-    if (chapter) {
-      setEditingTitle(chapter.title || "");
-    }
-  }, [chapter]);
-
   const reorderMutation = useReorderPages(chapterId);
-  const updateChapterMutation = useUpdateChapter(chapterId, projectId);
   const clearAllMutation = useClearAllPages(chapterId, projectId);
-  const uploadImagesMutation = useUploadImages(chapterId, projectId);
+  const refreshChapter = useRefreshChapter(projectId);
 
-  const [uploading, setUploading] = useState(false);
-  const [uploadPercent, setUploadPercent] = useState(0);
-  const [uploadStatus, setUploadStatus] = useState("");
+  const upload = useImageUpload({
+    open: (total) => chapterApi.startUpload(chapterId, total),
+    onDone: (count) => {
+      message.success(`Đã thêm ${count} ảnh vào chapter`);
+      refreshChapter();
+    },
+  });
 
   // Mặc định chỉ xem, bấm "Sửa" mới hiện công cụ chỉnh sửa
   const [editMode, setEditMode] = useState(false);
-  const [panelsDirty, setPanelsDirty] = useState(false);
-  const [dialoguesDirty, setDialoguesDirty] = useState(false);
-  // Đổi số này để dựng lại các tab con khi bỏ thay đổi chưa lưu
-  const [resetKey, setResetKey] = useState(0);
   const { modal } = App.useApp();
+
+  // Chọn ảnh để tạo tư liệu con (làm được ngay ở chế độ xem)
+  const [picked, setPicked] = useState<Set<number>>(new Set());
+  const [title, setTitle] = useState("");
+  const materialsQuery = useMaterials(chapterId);
+  const createMaterialMutation = useCreateMaterial(projectId, chapterId);
+  const pickedIds = originalPages.filter((p) => picked.has(p.id)).map((p) => p.id);
+
+  const handleCreateMaterial = async () => {
+    try {
+      const material = await createMaterialMutation.mutateAsync({
+        page_ids: pickedIds,
+        title: title.trim() || undefined,
+      });
+      message.success(`Đã tạo tư liệu con ${material.display_id}`);
+      navigate(`/projects/${projectId}/materials/${material.id}`);
+    } catch (err) {
+      message.error(errorMessage(err));
+    }
+  };
 
   const hasPermission = useMemo(() => {
     if (!actor || !project) return false;
@@ -146,12 +137,10 @@ export function ChapterPagesPage() {
   const canEdit = hasPermission && editMode;
 
   const leaveEditMode = () => {
-    const titleDirty = editingTitle !== (chapter?.title || "");
     const exit = () => {
       setEditMode(false);
-      setIsEditingTitle(false);
     };
-    if (!hasOrderChanged && !titleDirty && !panelsDirty && !dialoguesDirty) {
+    if (!hasOrderChanged) {
       exit();
       return;
     }
@@ -164,8 +153,6 @@ export function ChapterPagesPage() {
       onOk: () => {
         setLocalPages(originalPages);
         setHasOrderChanged(false);
-        setEditingTitle(chapter?.title || "");
-        setResetKey((k) => k + 1);
         exit();
       },
     });
@@ -209,28 +196,6 @@ export function ChapterPagesPage() {
     }
   };
 
-  const handleUpdateTitle = async () => {
-    try {
-      await updateChapterMutation.mutateAsync({
-        // Xoá trắng tiêu đề phải gửi chuỗi rỗng: Main coi null là "không đổi"
-        title: editingTitle.trim() || (chapter?.title ? "" : null),
-      });
-      message.success("Đã cập nhật tiêu đề chapter");
-      setIsEditingTitle(false);
-    } catch (err) {
-      message.error(errorMessage(err));
-    }
-  };
-
-  const handleMarkReady = async () => {
-    try {
-      await updateChapterMutation.mutateAsync({ status: "ready" });
-      message.success("Đã cập nhật trạng thái: Sẵn sàng chạy Pipeline");
-    } catch (err) {
-      message.error(errorMessage(err));
-    }
-  };
-
   const handleClearAll = async () => {
     try {
       await clearAllMutation.mutateAsync();
@@ -243,33 +208,24 @@ export function ChapterPagesPage() {
   const batchFilesRef = useRef<File[]>([]);
   const batchTimerRef = useRef<NodeJS.Timeout | null>(null);
 
-  const processBatchUpload = async () => {
-    const filesToUpload = [...batchFilesRef.current];
+  const processBatchUpload = () => {
+    const files = sortFilesByName(batchFilesRef.current);
     batchFilesRef.current = [];
-    if (!filesToUpload.length) return;
+    if (!files.length) return;
+    // Lần trước đã xong: bỏ danh sách cũ. Đang tải dở thì ảnh mới nối vào sau.
+    if (upload.phaseRef.current === "idle") upload.clear();
+    upload.add(files);
+    void upload.run();
+  };
 
-    setUploading(true);
-    setUploadPercent(0);
-    setUploadStatus(`Chuẩn bị tải lên ${filesToUpload.length} trang...`);
-
+  const handleCancelUpload = async () => {
     try {
-      await uploadImagesMutation.mutateAsync({
-        files: filesToUpload,
-        onProgress: (p) => {
-          setUploadPercent(p.percent);
-          setUploadStatus(uploadProgressText(p));
-        },
-      });
-      message.success(`Đã tải lên thành công ${filesToUpload.length} trang ảnh`);
+      await upload.cancel();
+      message.info("Đã huỷ tải ảnh");
     } catch (err) {
       message.error(errorMessage(err));
-    } finally {
-      // Cả khi lỗi giữa chừng: các lượt trước đã lưu -> tải lại danh sách trang
-      pagesQuery.refetch();
-      setUploading(false);
-      setUploadPercent(0);
-      setUploadStatus("");
     }
+    upload.clear();
   };
 
   const handleFileIncoming = (file: UploadFile) => {
@@ -312,6 +268,10 @@ export function ChapterPagesPage() {
     );
   }
 
+  if (chapter.parent_id !== null) {
+    return <Navigate to={`/projects/${projectId}/materials/${chapter.id}`} replace />;
+  }
+
   const statusConf = CHAPTER_STATUS_CONFIG[chapter.status] || {
     label: chapter.status,
     color: "default",
@@ -347,10 +307,11 @@ export function ChapterPagesPage() {
           </Button>
 
           <h1 style={{ margin: 0, fontSize: 20, fontWeight: 700, color: "var(--crt-text)" }}>
-            Chapter {chapter.chapter_number}
+            {chapter.display_id} · Chapter {chapter.chapter_number}
             {chapter.title ? `: ${chapter.title}` : ""}
           </h1>
           <Tag color={statusConf.color}>{statusConf.label}</Tag>
+          <Tag>{localPages.length} trang</Tag>
         </div>
 
         {hasPermission && !editMode && (
@@ -374,12 +335,6 @@ export function ChapterPagesPage() {
               </Button>
             )}
 
-            {chapter.total_pages > 0 && chapter.status === "draft" && (
-              <Button type="primary" onClick={handleMarkReady}>
-                Xác nhận Sẵn sàng xử lý
-              </Button>
-            )}
-
             {chapter.total_pages > 0 && (
               <Popconfirm
                 title="Xoá tất cả ảnh của chapter này?"
@@ -398,34 +353,78 @@ export function ChapterPagesPage() {
         )}
       </div>
 
-      {uploading && (
-        <div style={{ marginBottom: 20 }}>
-          <Alert
-            type="info"
-            message={
-              <div>
-                <span style={{ fontWeight: 600 }}>{uploadStatus}</span>
-                <Progress percent={uploadPercent} status="active" strokeColor="#52c41a" style={{ marginTop: 8 }} />
-              </div>
-            }
-          />
-        </div>
+      <UploadProgress upload={upload} onCancel={() => void handleCancelUpload()} />
+
+      {upload.items.length > 0 && (
+        <Card
+          size="small"
+          style={{ marginBottom: 20 }}
+          title={<UploadStatusSummary statuses={upload.items.map((u) => u.status)} />}
+          extra={
+            upload.phase === "idle" && (
+              <Button size="small" onClick={upload.clear}>
+                Đóng
+              </Button>
+            )
+          }
+        >
+          <div
+            style={{
+              display: "grid",
+              gridTemplateColumns: "repeat(auto-fill, minmax(130px, 1fr))",
+              gap: 12,
+              maxHeight: 360,
+              overflowY: "auto",
+            }}
+          >
+            {upload.items.map((u) => (
+              <Card key={u.id} size="small" bodyStyle={{ padding: 8 }}>
+                <img
+                  src={u.url}
+                  alt={u.file.name}
+                  style={{ width: "100%", height: 130, objectFit: "contain", background: "#000" }}
+                />
+                <div
+                  title={u.file.name}
+                  style={{
+                    fontSize: 12,
+                    margin: "4px 0",
+                    whiteSpace: "nowrap",
+                    overflow: "hidden",
+                    textOverflow: "ellipsis",
+                  }}
+                >
+                  {u.file.name}
+                </div>
+                <UploadStatusTag status={u.status} />
+                <UploadItemError item={u} upload={upload} />
+              </Card>
+            ))}
+          </div>
+        </Card>
       )}
 
-      {/* Hệ thống Tabs: Quản lý trang & Cắt khung tranh (Module 05) */}
-      <Tabs
-        activeKey={currentTab}
-        onChange={handleTabChange}
-        type="card"
-        items={[
-          {
-            key: "pages",
-            label: `1. Quản lý trang (${localPages.length})`,
-            children: (
+      {(materialsQuery.data?.length ?? 0) > 0 && (
+        <Card size="small" title="Tư liệu con" style={{ marginBottom: 20 }}>
+          <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
+            {materialsQuery.data?.map((m) => (
+              <Button
+                key={m.id}
+                onClick={() => navigate(`/projects/${projectId}/materials/${m.id}`)}
+              >
+                {m.display_id}
+                {m.title ? ` · ${m.title}` : ""} · {m.total_pages} ảnh{" "}
+                <MaterialStageTag stage={m.stage} />
+              </Button>
+            ))}
+          </div>
+        </Card>
+      )}
+
               <Row gutter={[24, 24]}>
-                {/* Cột trái: Thông tin & Upload thêm ảnh (gọn gàng) */}
-                <Col xs={24} md={10} lg={8} xl={7} xxl={5}>
-                  <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+                {/* Cột trái: tải thêm ảnh, chỉ hiện khi đang sửa */}
+                {canEdit && (
+                  <Col xs={24} md={10} lg={8} xl={7} xxl={5}>
                     <Card
                       bordered
                       style={{
@@ -435,71 +434,8 @@ export function ChapterPagesPage() {
                       }}
                       bodyStyle={{ padding: 20 }}
                     >
-                      {/* Số chapter */}
-                      <div style={{ marginBottom: 16 }}>
-                        <label
-                          style={{
-                            display: "block",
-                            fontSize: 13,
-                            fontWeight: 600,
-                            marginBottom: 6,
-                            color: "var(--crt-text)",
-                          }}
-                        >
-                          Số chapter
-                        </label>
-                        <Input
-                          disabled
-                          value={`Chapter ${chapter.chapter_number}`}
-                          style={{
-                            height: 40,
-                            fontWeight: 700,
-                            fontSize: 15,
-                            borderRadius: 8,
-                            background: "rgba(255, 255, 255, 0.04)",
-                          }}
-                        />
-                      </div>
-
-                      {/* Tiêu đề chapter */}
-                      <div style={{ marginBottom: 16 }}>
-                        <label
-                          style={{
-                            display: "block",
-                            fontSize: 13,
-                            fontWeight: 600,
-                            marginBottom: 6,
-                            color: "var(--crt-text)",
-                          }}
-                        >
-                          Tiêu đề chapter
-                        </label>
-                        <div style={{ display: "flex", gap: 8 }}>
-                          <Input
-                            value={editingTitle}
-                            onChange={(e) => {
-                              setEditingTitle(e.target.value);
-                              setIsEditingTitle(true);
-                            }}
-                            disabled={!canEdit}
-                            placeholder={canEdit ? "Hãy nhập nội dung" : "Chưa có tiêu đề"}
-                            style={{ height: 40, borderRadius: 8 }}
-                          />
-                          {canEdit && isEditingTitle && (
-                            <Button
-                              type="primary"
-                              onClick={handleUpdateTitle}
-                              loading={updateChapterMutation.isPending}
-                            >
-                              Lưu
-                            </Button>
-                          )}
-                        </div>
-                      </div>
-
                       {/* Vùng upload thêm ảnh */}
-                      {canEdit && (
-                        <div>
+                      <div>
                           <label
                             style={{
                               display: "block",
@@ -514,7 +450,7 @@ export function ChapterPagesPage() {
                           <Dragger
                             multiple
                             accept="image/png,image/jpeg,image/jpg,image/webp,.png,.jpg,.jpeg,.webp"
-                            disabled={uploading}
+                            disabled={upload.phase === "finishing"}
                             beforeUpload={handleFileIncoming}
                             showUploadList={false}
                             style={{
@@ -532,51 +468,53 @@ export function ChapterPagesPage() {
                               Click hoặc kéo thả ảnh vào đây
                             </p>
                             <p style={{ fontSize: 12, color: "var(--crt-text-muted)", margin: 0 }}>
-                              Hỗ trợ nhiều ảnh hoặc ZIP • Tải lên ngay
+                              Hỗ trợ nhiều ảnh • Tải lên ngay
                             </p>
                           </Dragger>
-                        </div>
-                      )}
-                    </Card>
-
-                    {/* Thẻ thống kê: Tổng số trang */}
-                    <Card
-                      bordered
-                      style={{
-                        background: "rgba(16, 50, 26, 0.5)",
-                        borderColor: "rgba(82, 196, 26, 0.3)",
-                        borderRadius: 12,
-                        textAlign: "center",
-                      }}
-                      bodyStyle={{ padding: "20px 16px" }}
-                    >
-                      <div style={{ fontSize: 14, color: "var(--crt-text-muted)", marginBottom: 4 }}>
-                        Tổng số trang
-                      </div>
-                      <div
-                        style={{
-                          fontSize: 48,
-                          fontWeight: 800,
-                          color: "#52c41a",
-                          lineHeight: 1.1,
-                        }}
-                      >
-                        {localPages.length}
                       </div>
                     </Card>
-                  </div>
-                </Col>
+                  </Col>
+                )}
 
                 {/* Cột phải: Sắp xếp thứ tự trang (kéo thả) */}
-                <Col xs={24} md={14} lg={16} xl={17} xxl={19}>
+                <Col {...(canEdit ? { xs: 24, md: 14, lg: 16, xl: 17, xxl: 19 } : { span: 24 })}>
                   <Card
                     bordered
                     title={
                       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
-                        <span style={{ fontSize: 16, fontWeight: 600 }}>
-                          {canEdit ? "Sắp xếp thứ tự trang (kéo thả)" : "Danh sách trang"}
-                        </span>
+                        {canEdit || !hasPermission ? (
+                          <span style={{ fontSize: 16, fontWeight: 600 }}>
+                            {canEdit ? "Sắp xếp thứ tự trang (kéo thả)" : "Danh sách trang"}
+                          </span>
+                        ) : (
+                          <SelectAllCheckbox
+                            pages={originalPages}
+                            selected={picked}
+                            onChange={setPicked}
+                          />
+                        )}
                         <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                          {hasPermission && !canEdit && originalPages.length > 0 && (
+                            <>
+                              <Input
+                                value={title}
+                                onChange={(e) => setTitle(e.target.value)}
+                                placeholder={chapter.title || `Chapter ${chapter.chapter_number}`}
+                                title="Để trống thì lấy theo tên của chapter này"
+                                aria-label="Tên tư liệu con"
+                                maxLength={255}
+                                style={{ width: 200 }}
+                              />
+                              <Button
+                                type="primary"
+                                disabled={pickedIds.length === 0}
+                                loading={createMaterialMutation.isPending}
+                                onClick={() => void handleCreateMaterial()}
+                              >
+                                Tạo tư liệu con ({pickedIds.length} ảnh)
+                              </Button>
+                            </>
+                          )}
                           {hasOrderChanged && (
                             <Tag color="warning" style={{ margin: 0 }}>
                               Chưa lưu thứ tự
@@ -633,6 +571,13 @@ export function ChapterPagesPage() {
                           {canEdit ? "Kéo thả ảnh vào vùng bên trái để bắt đầu" : ""}
                         </div>
                       </div>
+                    ) : hasPermission && !canEdit ? (
+                      <PageSelectGrid
+                        pages={originalPages}
+                        selected={picked}
+                        onChange={setPicked}
+                        disabled={createMaterialMutation.isPending}
+                      />
                     ) : (
                       <DndContext
                         sensors={sensors}
@@ -666,36 +611,6 @@ export function ChapterPagesPage() {
                   </Card>
                 </Col>
               </Row>
-            ),
-          },
-          {
-            key: "panels",
-            label: "2. Cắt khung tranh (Module 05)",
-            children: (
-              <ChapterPanelsTab
-                key={resetKey}
-                chapter={chapter}
-                pages={originalPages}
-                canEdit={canEdit}
-                onDirtyChange={setPanelsDirty}
-              />
-            ),
-          },
-          {
-            key: "dialogues",
-            label: "3. Nhận diện Lời thoại & OCR (Module 06)",
-            children: (
-              <ChapterDialoguesTab
-                key={resetKey}
-                chapter={chapter}
-                pages={originalPages}
-                canEdit={canEdit}
-                onDirtyChange={setDialoguesDirty}
-              />
-            ),
-          },
-        ]}
-      />
     </div>
   );
 }

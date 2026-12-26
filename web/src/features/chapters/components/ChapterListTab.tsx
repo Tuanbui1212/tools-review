@@ -1,11 +1,9 @@
-import { errorMessage, FilmIcon } from "@crt/shared";
+import { errorMessage } from "@crt/shared";
 import {
   Alert,
   Button,
   Card,
   Empty,
-  message,
-  Popconfirm,
   Select,
   Space,
   Table,
@@ -13,11 +11,20 @@ import {
 } from "antd";
 import type { ColumnsType } from "antd/es/table";
 import { useEffect, useMemo, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 
-import { useChapters, useDeleteChapter } from "../hooks/useChapters";
-import { CHAPTER_STATUS_CONFIG, type Chapter, type ChapterStatus } from "../types";
+import { useChapters } from "../hooks/useChapters";
+import { useConfirmDelete } from "../hooks/useMaterials";
+import {
+  CHAPTER_STATUS_CONFIG,
+  type Chapter,
+  type ChapterListItem,
+  type ChapterStatus,
+  type Material,
+  type MaterialStage,
+} from "../types";
 import { CreateChapterModal } from "./CreateChapterModal";
+import { MaterialStageTag } from "./MaterialStageTag";
 
 interface ChapterListTabProps {
   projectId: number;
@@ -38,7 +45,6 @@ export function ChapterListTab({ projectId, canEdit, canManage }: ChapterListTab
     page_size: PAGE_SIZE,
     status: statusFilter === "all" ? undefined : statusFilter,
   });
-  const deleteMutation = useDeleteChapter(projectId);
 
   const chapters = data?.items ?? [];
   const total = data?.total ?? 0;
@@ -58,31 +64,78 @@ export function ChapterListTab({ projectId, canEdit, canManage }: ChapterListTab
     return maxNum + 1;
   }, [chapters]);
 
-  const handleDelete = async (chapterId: number) => {
-    try {
-      await deleteMutation.mutateAsync(chapterId);
-      message.success("Đã xoá tập truyện");
+  const { deleteMaterial, deleteParent } = useConfirmDelete(projectId);
 
-      // Tính toán nếu xóa chapter cuối cùng của trang hiện tại thì lùi trang ngay lập tức
-      const remainingTotal = total - 1;
-      const maxPageAfterDelete = Math.max(1, Math.ceil(remainingTotal / PAGE_SIZE));
-      if (currentPage > maxPageAfterDelete) {
-        setCurrentPage(maxPageAfterDelete);
-      }
-    } catch (err) {
-      message.error(errorMessage(err));
-    }
-  };
+  // Mặc định mở hết: chỉ nhớ những tư liệu cha người dùng đã tự đóng
+  const [collapsed, setCollapsed] = useState<ReadonlySet<number>>(new Set());
+  const setExpanded = (chapterId: number, expanded: boolean) =>
+    setCollapsed((prev) => {
+      const next = new Set(prev);
+      if (expanded) next.delete(chapterId);
+      else next.add(chapterId);
+      return next;
+    });
 
-  const columns: ColumnsType<Chapter> = [
+  const materialColumns: ColumnsType<Material> = [
     {
-      title: "Tập",
-      dataIndex: "chapter_number",
-      key: "chapter_number",
-      width: 100,
-      render: (num: number) => (
+      title: "Mã",
+      dataIndex: "display_id",
+      width: 120,
+      render: (id: string, record) => (
+        <Link to={`/projects/${projectId}/materials/${record.id}`}>
+          <Tag color="geekblue" style={{ cursor: "pointer" }}>
+            {id}
+          </Tag>
+        </Link>
+      ),
+    },
+    { title: "Tên", dataIndex: "title", render: (title: string | null) => title || "—" },
+    { title: "Số ảnh", dataIndex: "total_pages", width: 90 },
+    { title: "Số khung", dataIndex: "panel_count", width: 100 },
+    { title: "Câu thoại", dataIndex: "dialogue_count", width: 100 },
+    {
+      title: "Trạng thái",
+      dataIndex: "stage",
+      width: 160,
+      render: (stage: MaterialStage) => <MaterialStageTag stage={stage} />,
+    },
+    {
+      title: "Người tạo",
+      dataIndex: "created_by_name",
+      width: 130,
+      render: (name: string | null) => name || "—",
+    },
+    {
+      title: "Ngày tạo",
+      dataIndex: "created_at",
+      width: 120,
+      render: (value: string) => new Date(value).toLocaleDateString("vi-VN"),
+    },
+    {
+      title: "Thao tác",
+      key: "actions",
+      width: 90,
+      render: (_, record) => (
+        <Space size={8} onClick={(e) => e.stopPropagation()}>
+          {canManage && (
+            <Button size="small" danger onClick={() => deleteMaterial(record)}>
+              Xoá
+            </Button>
+          )}
+        </Space>
+      ),
+    },
+  ];
+
+  const columns: ColumnsType<ChapterListItem> = [
+    {
+      title: "Mã",
+      dataIndex: "display_id",
+      key: "display_id",
+      width: 80,
+      render: (id: string) => (
         <Tag color="volcano" style={{ fontWeight: 600, fontSize: 13, padding: "2px 8px" }}>
-          Chap {num}
+          {id}
         </Tag>
       ),
     },
@@ -91,14 +144,19 @@ export function ChapterListTab({ projectId, canEdit, canManage }: ChapterListTab
       dataIndex: "title",
       key: "title",
       render: (title: string | null, record) => (
-        <Space direction="vertical" size={2}>
+        <Link
+          to={`/projects/${projectId}/chapters/${record.id}`}
+          onClick={(e) => e.stopPropagation()}
+          style={{ display: "inline-flex", flexDirection: "column", gap: 2, color: "inherit" }}
+        >
           <span style={{ fontWeight: 500, fontSize: 14 }}>
-            {title || `Chapter ${record.chapter_number}`}
+            Chapter {record.chapter_number}
+            {title && title.trim() !== `Chapter ${record.chapter_number}` ? `: ${title}` : ""}
           </span>
           <span style={{ fontSize: 12, color: "var(--crt-text-muted)" }}>
             Tạo ngày: {new Date(record.created_at).toLocaleDateString("vi-VN")}
           </span>
-        </Space>
+        </Link>
       ),
     },
     {
@@ -117,6 +175,13 @@ export function ChapterListTab({ projectId, canEdit, canManage }: ChapterListTab
       ),
     },
     {
+      title: "Tư liệu con",
+      dataIndex: "materials",
+      key: "materials",
+      width: 110,
+      render: (materials: Material[]) => materials.length,
+    },
+    {
       title: "Trạng thái",
       dataIndex: "status",
       key: "status",
@@ -129,18 +194,9 @@ export function ChapterListTab({ projectId, canEdit, canManage }: ChapterListTab
     {
       title: "Thao tác",
       key: "actions",
-      width: 260,
+      width: 140,
       render: (_, record) => (
-        <Space size={8}>
-          <Button
-            type="primary"
-            size="small"
-            icon={<FilmIcon size={14} />}
-            onClick={() => navigate(`/projects/${projectId}/chapters/${record.id}`)}
-          >
-            Quản lý ảnh
-          </Button>
-
+        <Space size={8} onClick={(e) => e.stopPropagation()}>
           {canEdit && (
             <Button
               size="small"
@@ -154,18 +210,9 @@ export function ChapterListTab({ projectId, canEdit, canManage }: ChapterListTab
           )}
 
           {canManage && (
-            <Popconfirm
-              title="Xoá tập truyện này?"
-              description="Tập truyện đã xoá có thể khôi phục."
-              okText="Xoá"
-              cancelText="Huỷ"
-              okButtonProps={{ danger: true }}
-              onConfirm={() => handleDelete(record.id)}
-            >
-              <Button size="small" danger>
-                Xoá
-              </Button>
-            </Popconfirm>
+            <Button size="small" danger onClick={() => deleteParent(record, record.materials)}>
+              Xoá
+            </Button>
           )}
         </Space>
       ),
@@ -196,10 +243,8 @@ export function ChapterListTab({ projectId, canEdit, canManage }: ChapterListTab
             allowClear
             options={[
               { value: "all", label: "Tất cả trạng thái" },
-              { value: "draft", label: "Chưa có ảnh (Draft)" },
-              { value: "ready", label: "Sẵn sàng (Ready)" },
-              { value: "processing", label: "Đang chạy Pipeline" },
-              { value: "completed", label: "Hoàn thành" },
+              { value: "draft", label: "Chưa có ảnh" },
+              { value: "ready", label: "Đã có ảnh" },
             ]}
           />
         </Space>
@@ -229,6 +274,61 @@ export function ChapterListTab({ projectId, canEdit, canManage }: ChapterListTab
         columns={columns}
         dataSource={chapters}
         loading={isLoading}
+        onRow={(c) =>
+          c.materials.length > 0
+            ? {
+                onClick: () => setExpanded(c.id, collapsed.has(c.id)),
+                style: { cursor: "pointer" },
+              }
+            : {}
+        }
+        expandable={{
+          expandedRowKeys: chapters
+            .filter((c) => c.materials.length > 0 && !collapsed.has(c.id))
+            .map((c) => c.id),
+          rowExpandable: (c) => c.materials.length > 0,
+          expandIcon: ({ expanded, expandable, record }) =>
+            expandable && (
+              <button
+                type="button"
+                aria-expanded={expanded}
+                aria-label={`${expanded ? "Đóng" : "Mở"} danh sách tư liệu con của ${record.display_id}`}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setExpanded(record.id, !expanded);
+                }}
+                style={{
+                  background: "none",
+                  border: 0,
+                  padding: 6,
+                  cursor: "pointer",
+                  color: "var(--crt-text)",
+                  lineHeight: 1,
+                  transform: expanded ? "rotate(90deg)" : undefined,
+                  transition: "transform 0.15s",
+                }}
+              >
+                ▶
+              </button>
+            ),
+          expandedRowRender: (c) => (
+            <Table
+              rowKey="id"
+              size="small"
+              columns={materialColumns}
+              dataSource={c.materials}
+              pagination={false}
+              onRow={(m) => ({
+                onClick: (e) => {
+                  // Bấm vào mã (link) thì link tự chuyển trang
+                  if (!(e.target as HTMLElement).closest("a"))
+                    navigate(`/projects/${projectId}/materials/${m.id}`);
+                },
+                style: { cursor: "pointer" },
+              })}
+            />
+          ),
+        }}
         pagination={
           total > PAGE_SIZE
             ? {

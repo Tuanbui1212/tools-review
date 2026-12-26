@@ -3,16 +3,16 @@ import {
   ArrowUpOutlined,
   DeleteOutlined,
   HolderOutlined,
-  LoadingOutlined,
   ReloadOutlined,
 } from "@ant-design/icons";
 import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { Badge, Button, Popconfirm, Tag, Tooltip } from "antd";
+import { Badge, Button, Popconfirm, Tooltip } from "antd";
 import React from "react";
 
 import { brokenImageSvg, useMediaImage } from "../hooks/useMediaImage";
-import type { ChapterPanel, LivePanelResult } from "../types";
+import type { ChapterPanel, LivePanelStatus } from "../types";
+import { UploadStatusTag, type UploadStatus } from "./UploadStatusTag";
 
 interface Props {
   panel: ChapterPanel;
@@ -29,8 +29,8 @@ interface Props {
   onRescanPanel?: () => void;
   isRescanning?: boolean;
   onDeletePanel?: () => void;
-  /** Đang OCR cả chapter: "waiting" = chưa xong, hoặc kết quả khung vừa đọc */
-  liveStatus?: LivePanelResult | "waiting";
+  /** Đang OCR cả chapter: đang chờ, đang đọc, hoặc kết quả khung vừa đọc */
+  liveStatus?: LivePanelStatus;
 }
 
 export const SortableDialoguePanelItem: React.FC<Props> = ({
@@ -49,6 +49,16 @@ export const SortableDialoguePanelItem: React.FC<Props> = ({
   onDeletePanel,
   liveStatus,
 }) => {
+  // Không có lần đọc nào đang chạy thì hiện kết quả đọc gần nhất đã lưu; chưa đọc thì để trống
+  const live = typeof liveStatus === "object" ? liveStatus : undefined;
+  const result = live ? live.status : panel.ocr_status;
+  const ocrError = live ? live.error : panel.ocr_error;
+  let status: UploadStatus | undefined;
+  if (isRescanning || liveStatus === "reading") status = "uploading";
+  else if (liveStatus === "waiting") status = "waiting";
+  else if (result === "error") status = "error";
+  else if (result === "ok") status = "done";
+
   const {
     attributes,
     listeners,
@@ -132,36 +142,17 @@ export const SortableDialoguePanelItem: React.FC<Props> = ({
             fontSize: 12,
             color: isSelected ? "#1890ff" : "var(--crt-text)",
             whiteSpace: "nowrap",
-            overflow: "hidden",
-            textOverflow: "ellipsis",
           }}
         >
           Khung #{panel.panel_index_in_page}
         </div>
         <div style={{ fontSize: 11, color: "var(--crt-muted)" }}>
           Trang {pageNumber}
-          {liveStatus === "waiting" && (
-            <Tag icon={<LoadingOutlined />} color="processing" style={{ marginLeft: 6, fontSize: 10, lineHeight: "16px" }}>
-              Đang đọc
-            </Tag>
-          )}
-          {liveStatus && liveStatus !== "waiting" && liveStatus.status === "ok" && (
-            <Tag color="success" style={{ marginLeft: 6, fontSize: 10, lineHeight: "16px" }}>
-              Mới: {liveStatus.dialogue_count ?? 0} câu
-            </Tag>
-          )}
-          {liveStatus && liveStatus !== "waiting" && liveStatus.status === "error" && (
-            <Tooltip title={`OCR lỗi sau 3 lần thử: ${liveStatus.error || "không rõ"}`}>
-              <Tag color="error" style={{ marginLeft: 6, fontSize: 10, lineHeight: "16px" }}>
-                Lỗi OCR
-              </Tag>
-            </Tooltip>
-          )}
-          {!liveStatus && panel.ocr_status === "error" && (
-            <Tooltip title={`OCR lỗi sau 3 lần thử: ${panel.ocr_error || "không rõ"}`}>
-              <Tag color="error" style={{ marginLeft: 6, fontSize: 10, lineHeight: "16px" }}>
-                Lỗi OCR
-              </Tag>
+          {status && (
+            <Tooltip title={status === "error" ? `OCR lỗi sau 3 lần thử: ${ocrError || "không rõ"}` : undefined}>
+              <span style={{ display: "block", marginTop: 2 }}>
+                <UploadStatusTag status={status} activeLabel="Đang đọc" />
+              </span>
             </Tooltip>
           )}
         </div>

@@ -3,7 +3,7 @@ import { Navigate, Route, Routes } from "react-router-dom";
 
 import { AuditLogsPage } from "../features/audit-logs";
 import { LoginPage } from "../features/auth";
-import { ChapterPagesPage, CreateChapterPage } from "../features/chapters";
+import { ChapterPagesPage, CreateChapterPage, MaterialPage } from "../features/chapters";
 import { ProjectDetailPage, ProjectFormPage, ProjectsPage } from "../features/projects";
 import { StoragePage } from "../features/storage";
 import { UsersPage } from "../features/users";
@@ -27,6 +27,7 @@ export function AppRouter() {
         <Route path="projects/:id" element={<ProjectDetailPage />} />
         <Route path="projects/:projectId/chapters/create" element={<CreateChapterPage />} />
         <Route path="projects/:projectId/chapters/:chapterId" element={<ChapterPagesPage />} />
+        <Route path="projects/:projectId/materials/:materialId" element={<MaterialPage />} />
         <Route
           path="users"
           element={

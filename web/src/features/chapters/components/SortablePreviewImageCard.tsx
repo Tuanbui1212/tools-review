@@ -3,22 +3,20 @@ import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import { Button, Card, Image } from "antd";
 
-export interface PreviewImageItem {
-  id: string;
-  file: File;
-  previewUrl: string;
-}
+import type { ImageUpload, UploadItem } from "../hooks/useImageUpload";
+import { UploadItemError } from "./UploadProgress";
+import { UploadStatusTag } from "./UploadStatusTag";
 
 interface SortablePreviewImageCardProps {
-  item: PreviewImageItem;
+  item: UploadItem;
   index: number;
-  onRemove: (id: string) => void;
+  upload: ImageUpload;
 }
 
 export function SortablePreviewImageCard({
   item,
   index,
-  onRemove,
+  upload,
 }: SortablePreviewImageCardProps) {
   const {
     attributes,
@@ -80,7 +78,7 @@ export function SortablePreviewImageCard({
           }}
         >
           <Image
-            src={item.previewUrl}
+            src={item.url}
             alt={item.file.name}
             style={{ maxHeight: 200, objectFit: "contain", width: "100%" }}
             preview={{ mask: "Phóng to" }}
@@ -154,6 +152,9 @@ export function SortablePreviewImageCard({
             {item.file.name}
           </div>
 
+          <UploadStatusTag status={item.status} />
+          <UploadItemError item={item} upload={upload} />
+
           <div
             style={{
               display: "flex",
@@ -171,7 +172,8 @@ export function SortablePreviewImageCard({
               size="small"
               icon={<TrashIcon size={13} />}
               style={{ padding: "0 4px", height: 22 }}
-              onClick={() => onRemove(item.id)}
+              onClick={() => upload.remove(item.id)}
+              disabled={item.status === "uploading" || upload.phase === "finishing"}
               title="Xoá trang này"
             />
           </div>

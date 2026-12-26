@@ -59,6 +59,7 @@ import type {
   ChapterPage,
   ChapterPanel,
   LivePanelResult,
+  LivePanelStatus,
   PanelDialogue,
   PanelDialogueItem,
 } from "../types";
@@ -68,6 +69,7 @@ import { DialogueGlossaryModal } from "./DialogueGlossaryModal";
 import { DialogueLivePreview } from "./DialogueLivePreview";
 import { SortableDialogueCard } from "./SortableDialogueCard";
 import { SortableDialoguePanelItem } from "./SortableDialoguePanelItem";
+import { UploadStatusSummary, type UploadStatus } from "./UploadStatusTag";
 
 // Mảng rỗng cố định: `= []` tạo mảng mới mỗi lần render làm useEffect đồng bộ chạy lặp vô hạn
 const NO_PANELS: ChapterPanel[] = [];
@@ -508,6 +510,9 @@ export const ChapterDialoguesTab: React.FC<Props> = ({ chapter, pages, canEdit, 
   useResumeRunningTask(lastOcrQuery, activeTaskId, setActiveTaskId);
 
   // Khung OCR lỗi (sau 3 lần thử) -> cho đọc lại riêng các khung này
+  const uncutPages = pages.filter(
+    (pg) => pg.panel_status === "error" || !panels.some((p) => p.chapter_page_id === pg.id),
+  ).length;
   const failedPanels = useMemo(() => panels.filter((p) => p.ocr_status === "error"), [panels]);
 
   const handleRetryFailedPanels = async () => {
@@ -792,17 +797,37 @@ export const ChapterDialoguesTab: React.FC<Props> = ({ chapter, pages, canEdit, 
 
   // Kết quả từng khung gửi kèm tiến độ khi đang OCR cả chapter (bản xem trước, chưa lưu DB)
   const liveResult = isExtracting && task?.result?.live ? task.result : null;
+  // Vừa tải lại trang thì chưa biết lần đọc gồm khung nào: lấy từ đầu vào đã lưu của task
+  const resumedTask = lastOcrQuery.data?.task_id === activeTaskId ? lastOcrQuery.data : null;
   const liveByPanel = useMemo(() => {
-    const map = new Map<number, LivePanelResult | "waiting">();
+    const map = new Map<number, LivePanelStatus>();
     if (!isExtracting || !activeTaskId) return map;
-    const ids: number[] = liveResult?.run_panel_ids ?? runPanelIds;
+    const ids: number[] =
+      liveResult?.run_panel_ids ??
+      (runPanelIds.length > 0
+        ? runPanelIds
+        : resumedTask
+          ? (resumedTask.payload?.panel_ids ?? panels.map((p) => p.id))
+          : []);
     for (const id of ids) map.set(id, "waiting");
     for (const p of (liveResult?.panels ?? []) as LivePanelResult[]) map.set(p.panel_id, p);
+    // Worker đọc lần lượt theo danh sách: khung đầu tiên chưa có kết quả là khung đang đọc
+    const reading = ids.find((id) => map.get(id) === "waiting");
+    if (reading !== undefined && task?.status === "processing") map.set(reading, "reading");
     return map;
-  }, [isExtracting, activeTaskId, liveResult, runPanelIds]);
+  }, [isExtracting, activeTaskId, liveResult, runPanelIds, resumedTask, panels, task?.status]);
+  const liveStatuses = useMemo(
+    () =>
+      [...liveByPanel.values()].map((v): UploadStatus => {
+        if (v === "reading") return "uploading";
+        if (v === "waiting") return "waiting";
+        return v.status === "ok" ? "done" : "error";
+      }),
+    [liveByPanel],
+  );
   const selectedLive = activePanel ? liveByPanel.get(activePanel.id) : undefined;
   const previewDialogues: PanelDialogueItem[] =
-    selectedLive && selectedLive !== "waiting" && selectedLive.status === "ok" ? (selectedLive.dialogues ?? []) : [];
+    typeof selectedLive === "object" && selectedLive.status === "ok" ? (selectedLive.dialogues ?? []) : [];
 
   const dirty = hasPanelOrderChanged || isDirty;
   useEffect(() => onDirtyChange?.(dirty), [dirty, onDirtyChange]);
@@ -838,9 +863,6 @@ export const ChapterDialoguesTab: React.FC<Props> = ({ chapter, pages, canEdit, 
       >
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 12 }}>
           <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
-            <span style={{ fontSize: 16, fontWeight: 700, color: "var(--crt-text)" }}>
-              Biên tập Lời thoại & OCR (Dialogue Studio)
-            </span>
             <Tag color="blue">{allChapterDialogues.length} câu thoại</Tag>
           </div>
 
@@ -928,6 +950,11 @@ export const ChapterDialoguesTab: React.FC<Props> = ({ chapter, pages, canEdit, 
               strokeColor={task.status === "error" ? "#ff4d4f" : { "0%": "#108ee9", "100%": "#87d068" }}
               showInfo={false}
             />
+            {liveStatuses.length > 0 && (
+              <div style={{ marginTop: 8 }}>
+                <UploadStatusSummary statuses={liveStatuses} activeLabel="Đang đọc" />
+              </div>
+            )}
             {task.status === "error" && task.error_message && (
               <div style={{ marginTop: 6, fontSize: 12, color: "#ff7875", wordBreak: "break-all" }}>
                 {task.error_message}
@@ -1085,7 +1112,7 @@ export const ChapterDialoguesTab: React.FC<Props> = ({ chapter, pages, canEdit, 
                             onMoveUp={() => handleMovePanel(page.id, idx, idx - 1)}
                             onMoveDown={() => handleMovePanel(page.id, idx, idx + 1)}
                             onRescanPanel={() => handleRescanPanel(panel.id, panel.panel_index_in_page)}
-                            isRescanning={rescanningPanelId === panel.id}
+                            isRescanning={rescanningPanelId === panel.id || rescanningPageId === page.id}
                             onDeletePanel={() => handleDeletePanel(panel.id, panel.panel_index_in_page)}
                             liveStatus={liveByPanel.get(panel.id)}
                           />
@@ -1147,7 +1174,8 @@ export const ChapterDialoguesTab: React.FC<Props> = ({ chapter, pages, canEdit, 
                 ? `Trang ${activePage.page_number} · Khung #${activePanel?.panel_index_in_page}`
                 : "Khung đang chọn"
             }
-            live={selectedLive === "waiting" ? null : selectedLive}
+            live={typeof selectedLive === "object" ? selectedLive : null}
+            reading={selectedLive === "reading"}
           />
         ) : (
         <div
@@ -1321,6 +1349,18 @@ export const ChapterDialoguesTab: React.FC<Props> = ({ chapter, pages, canEdit, 
         }
       >
         <div style={{ display: "flex", flexDirection: "column", gap: 16, padding: "12px 0" }}>
+          {allChapterDialogues.length === 0 && (
+            <Alert
+              type={uncutPages > 0 ? "warning" : "info"}
+              showIcon
+              message="Sang bước đọc thoại thì không cắt hay sửa khung được nữa"
+              description={
+                uncutPages > 0
+                  ? `Còn ${uncutPages} trang cắt lỗi hoặc chưa có khung. Hãy xử lý các trang đó trước.`
+                  : "Hãy kiểm tra kỹ các khung ở bước 1 trước khi bắt đầu."
+              }
+            />
+          )}
           {allChapterDialogues.length > 0 && (
             <Alert
               type="warning"

@@ -1,7 +1,7 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
-import { chapterApi, type UploadBatchProgress } from "../api/chapterApi";
-import type { ChapterCreatePayload, ChapterUpdatePayload } from "../types";
+import { chapterApi } from "../api/chapterApi";
+import { isStageRunning, type ChapterCreatePayload, type ChapterUpdatePayload } from "../types";
 
 export const CHAPTER_QUERY_KEYS = {
   list: (projectId: number, params?: unknown) => ["projects", projectId, "chapters", params] as const,
@@ -18,6 +18,10 @@ export function useChapters(
     queryFn: () => chapterApi.list(projectId, params),
     enabled: Boolean(projectId),
     placeholderData: keepPreviousData,
+    refetchInterval: (query) =>
+      query.state.data?.items.some((c) => c.materials.some((m) => isStageRunning(m.stage)))
+        ? 8_000
+        : false,
   });
 }
 
@@ -95,24 +99,13 @@ export function useDeleteChapter(projectId: number) {
   });
 }
 
-export function useUploadImages(chapterId: number, projectId: number) {
+/** Tải lại những gì đổi theo sau khi thêm ảnh. */
+export function useRefreshChapter(projectId: number) {
   const queryClient = useQueryClient();
-  return useMutation({
-    // Chia nhiều lượt nhỏ, sắp theo tên file, báo tiến độ thật "Đã lưu X/N trang"
-    mutationFn: ({
-      files,
-      onProgress,
-    }: {
-      files: File[];
-      onProgress?: (progress: UploadBatchProgress) => void;
-    }) => chapterApi.uploadImagesInBatches(chapterId, files, { order: "name", onProgress }),
-    // Cả khi lỗi giữa chừng: các lượt trước đã lưu -> tải lại danh sách trang
-    onSettled: () => {
-      queryClient.invalidateQueries({ queryKey: CHAPTER_QUERY_KEYS.pages(chapterId) });
-      queryClient.invalidateQueries({ queryKey: CHAPTER_QUERY_KEYS.detail(chapterId) });
-      queryClient.invalidateQueries({ queryKey: ["projects", projectId, "chapters"] });
-    },
-  });
+  return () => {
+    void queryClient.invalidateQueries({ queryKey: ["chapters"] });
+    void queryClient.invalidateQueries({ queryKey: ["projects", projectId, "chapters"] });
+  };
 }
 
 export function useUploadZip(chapterId: number, projectId: number) {

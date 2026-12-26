@@ -11,13 +11,15 @@ interface Props {
   page: ChapterPage;
   /** null: trang nằm trong lần cắt nhưng chưa xong */
   live: LivePageResult | null;
+  /** Trang đang được worker cắt */
+  cutting: boolean;
 }
 
 /**
  * Bản xem trước khung vừa cắt của 1 trang khi cả chapter còn đang cắt.
  * Chỉ vẽ toạ độ lên ảnh trang; khung CHƯA lưu DB (lưu 1 lần khi cả chapter xong).
  */
-export const PanelLivePreview: React.FC<Props> = ({ page, live }) => {
+export const PanelLivePreview: React.FC<Props> = ({ page, live, cutting }) => {
   const image = useMediaImage(page.file_url);
   const boxes = live?.status === "ok" ? (live.boxes ?? []) : [];
 
@@ -27,8 +29,8 @@ export const PanelLivePreview: React.FC<Props> = ({ page, live }) => {
         <Alert
           type="info"
           showIcon
-          icon={<LoadingOutlined />}
-          message="Trang này đang chờ / đang cắt. Xong sẽ hiện khung mới ngay tại đây."
+          icon={cutting ? <LoadingOutlined /> : undefined}
+          message={`${cutting ? "Đang cắt trang này." : "Trang này đang chờ tới lượt."} Xong sẽ hiện khung mới ngay tại đây.`}
         />
       )}
       {live?.status === "ok" && (
