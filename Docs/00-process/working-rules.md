@@ -11,3 +11,4 @@
 6. Câu hỏi còn mở nằm trong mục **"Câu hỏi còn mở"** của `spec.md` ở module liên quan. Trả lời xong thì ghi thành quyết định.
 7. Làm **từng module một** theo [roadmap.md](roadmap.md) (D027). Module hiện tại chưa chốt thì chưa sang module khác.
 8. Mỗi module gồm **cả backend lẫn giao diện** cho chức năng của nó (D051).
+9. Làm thêm hoặc đổi gì thì **cập nhật luôn** [HA_TANG_HE_THONG.html](../HA_TANG_HE_THONG.html) trong cùng lượt. Trang đó là bản tóm tắt cả hệ thống: hạ tầng, database, từng module. Module mới làm xong thì thêm một tab, không tạo file tổng kết riêng.

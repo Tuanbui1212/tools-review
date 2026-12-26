@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Hạ tầng Comic Review Tool</title>
-<meta name="claude:search" content="Sơ đồ hạ tầng của Comic Review Tool: trình duyệt Web, Main FastAPI, PostgreSQL, Redis, Google Drive (kho ảnh duy nhất, có thùng rác _trash), hai worker cắt khung và OCR, và process batch chạy riêng gồm BT-01 tổng hợp dung lượng, BT-02 xoá vật lý, BT-04 xử lý task kẹt. Trang vẽ các mũi tên có nhãn giữa các thành phần, luồng một job từ lúc bấm nút tới khi xong, bảng cổng và dữ liệu nằm ở đâu. Giống một architecture diagram hay system overview.">
+<meta name="claude:search" content="Sơ đồ hạ tầng của Comic Review Tool: trình duyệt Web, Main FastAPI, PostgreSQL, Redis, Google Drive (kho ảnh duy nhất, có thùng rác _trash), hai worker cắt khung và OCR, và process batch chạy riêng gồm BT-01 tổng hợp dung lượng, BT-02 xoá vật lý, BT-04 xử lý task kẹt. Trang vẽ các mũi tên có nhãn giữa các thành phần, luồng một job từ lúc bấm nút tới khi xong, bảng cổng và dữ liệu nằm ở đâu. Có thêm hai tab module 05 cắt khung tranh và module 06 đọc lời thoại (OCR): luồng xử lý, trạng thái, phím tắt, API. Giống một architecture diagram hay system overview.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;700&display=swap" rel="stylesheet">
 <style>
@@ -123,12 +123,51 @@ mark{background:color-mix(in srgb,var(--acc) 35%,transparent);color:inherit;bord
 .fk{display:block;padding:2px 0;border:0;background:none;text-align:left;text-decoration:underline;text-decoration-color:var(--acc);text-underline-offset:3px;overflow-wrap:anywhere;white-space:normal}
 @media(max-width:600px){#dbx dl{grid-template-columns:1fr;gap:0}#dbx dd{margin-bottom:8px}#dbx .body{padding-inline:12px}}
 /*/db-css*/
+/*tabs-css*/
+.tabs{position:sticky;top:0;z-index:10;display:flex;gap:4px;overflow-x:auto;padding-inline:max(5vw,16px);background:var(--card);border-bottom:1px solid var(--line)}
+.tabs button{flex:none;min-height:52px;padding:0 16px;border:0;border-bottom:3px solid transparent;background:none;color:var(--mute);font-weight:500;white-space:nowrap;transition:color .15s,border-color .15s}
+.tabs button:hover{color:var(--ink)}.tabs button[aria-selected=true]{color:var(--ink);border-color:var(--acc)}
+.tabs button:focus-visible{outline-offset:-4px}
+.pane[hidden]{display:none}.pane:focus{outline:none}
+ol.mflow{list-style:none;counter-reset:m;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,270px),1fr));gap:24px 32px}
+ol.mflow li{counter-increment:m;padding-top:12px;border-top:2px solid #44484e;transition:border-color .2s}
+ol.mflow li:hover{border-color:var(--acc)}
+ol.mflow b{display:block;font-size:17px;margin-bottom:4px}ol.mflow b::before{content:counter(m) ". ";color:var(--acc)}
+ol.mflow span{color:#b9bec6;font-size:15px}ol.mflow code{color:#ffb38f}
+.split{display:grid;grid-template-columns:minmax(0,360px) minmax(0,1fr);gap:24px;align-items:start}
+.split .btn{padding-inline:12px;font-size:14px}
+.order{display:block;width:100%;max-width:280px;margin:0 auto;color:var(--ink)}
+.order .pg{fill:var(--bg);stroke:var(--line)}.order .pn{fill:var(--card);stroke:currentColor;stroke-width:2}
+.order polyline{fill:none;stroke:var(--acc);stroke-width:2;stroke-dasharray:5 5}
+.order circle{fill:var(--acc)}.order text{fill:#111;font-size:17px;font-weight:700;text-anchor:middle}.order g{animation:rise .3s ease-out backwards}
+.cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:16px}
+.sub3{margin:28px 0 10px;font-size:18px}
+.keys{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr));gap:0 32px;margin:0}
+.keys div{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:10px 0;border-bottom:1px solid var(--line);font-size:15px}
+.keys dt{white-space:nowrap}.keys dd{margin:0;text-align:right;color:var(--mute)}
+kbd{display:inline-block;min-width:26px;padding:1px 7px;border:1px solid var(--line);border-bottom-width:2px;border-radius:6px;background:var(--card);color:var(--ink);font:500 13px/1.5 Geist,system-ui,sans-serif;text-align:center}
+.chips{list-style:none;display:flex;flex-wrap:wrap;gap:8px;margin:0 0 16px;padding:0}
+.chips li{padding:4px 12px;border:1.5px solid var(--line);border-radius:8px;background:var(--card);font-size:14px}
+.chips .ok{border-color:#3f9d1c}.chips .bad{border-color:#e5484d}.chips .run{border-color:#1890ff}
+.dot{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:8px}
+.pane:is(#pane-m05,#pane-m06) td:first-child{white-space:normal}
+.pane:not(#pane-infra) .grid2{grid-template-columns:repeat(auto-fit,minmax(min(100%,440px),1fr))}
+@media(max-width:800px){.split{grid-template-columns:1fr}}
+/*/tabs-css*/
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 @media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--line)}.stack td{display:flow-root;border:0;padding:3px 12px;padding-inline-start:calc(8em + 12px);text-align:start;white-space:normal}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;color:var(--mute);font-weight:400}.stack td:empty{display:none}}
 </style>
 <script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
 </head>
 <body>
+<nav class="tabs" id="tabs" role="tablist" aria-label="Nội dung tài liệu">
+<button role="tab" id="tab-infra" data-p="infra" aria-controls="pane-infra" aria-selected="true">Hạ tầng</button>
+<button role="tab" id="tab-db" data-p="db" aria-controls="pane-db" aria-selected="false" tabindex="-1">Database</button>
+<button role="tab" id="tab-m05" data-p="m05" aria-controls="pane-m05" aria-selected="false" tabindex="-1">Module 05: Cắt khung</button>
+<button role="tab" id="tab-m06" data-p="m06" aria-controls="pane-m06" aria-selected="false" tabindex="-1">Module 06: Lời thoại</button>
+</nav>
+<div class="tip" id="tip" role="tooltip" hidden></div>
+<div class="pane" id="pane-infra" role="tabpanel" aria-labelledby="tab-infra" tabindex="-1">
 
 <section class="band">
 <div class="wrap">
@@ -386,10 +425,133 @@ mark{background:color-mix(in srgb,var(--acc) 35%,transparent);color:inherit;bord
 </div>
 </section>
 
+<section class="band">
+<div class="wrap">
+<h2>Cần biết thêm</h2>
+<div class="grid2">
+  <div class="note warn"><h3>worker-io và worker-media mới là khung</h3><p>Hai thư mục này chỉ có task <code>system.ping</code>, dành cho module sau (kịch bản, TTS, dựng video). Chưa có task nào gửi tới chúng nên sơ đồ không vẽ.</p></div>
+  <div class="note warn"><h3>Token Google Drive có thể hết hạn</h3><p>Khi đó upload, cắt khung, OCR và việc dọn Drive đều lỗi. Admin vào mục Kho lưu trữ trên Web, bấm Liên kết lại; worker và batch tự nhận khoá mới sau khoảng 30 giây.</p></div>
+  <div class="note"><h3>MinIO đang tắt</h3><p>Khối minio trong main/docker-compose.yml bị comment. Ảnh chỉ lưu trên Google Drive, không qua S3 và không lưu xuống đĩa.</p></div>
+  <div class="note"><h3>Cập nhật bảng trong DB</h3><p>Sau khi kéo code có migration mới, chạy <code>docker compose exec api alembic upgrade head</code> trong main/.</p></div>
+</div>
+</div>
+</section>
+
+<aside class="drawer" id="drawer" aria-label="Chi tiết thành phần" tabindex="-1" hidden></aside>
+<script>
+{
+const $=id=>document.getElementById(id), arch=$('arch'), tip=$('tip'), drawer=$('drawer');
+// Mỗi khối: tên, mô tả ngắn (rê chuột), việc nó làm, khi nó hỏng, lệnh hay dùng
+const NODES={
+fe:{t:'Trình duyệt (FE)',s:'Giao diện React, cổng 3000. Chỉ nói chuyện với Main.',
+ d:['Gọi API qua <code>/api</code>; Vite chuyển tiếp sang Main cổng 8000.','Nhận % tiến độ qua WebSocket; mất WebSocket thì tự hỏi lại mỗi 2 giây.','Upload chia lượt nhỏ, mỗi lượt tối đa 8 trang hoặc 40 MB. Đóng tab giữa chừng thì huỷ cả lần tải.','Access token chỉ sống 15 phút và tự làm mới.'],
+ f:'Tải lại trang không làm mất task: task chạy ở worker, mở lại là theo dõi tiếp.',c:['cd web; npm run dev']},
+main:{t:'Main · FastAPI',s:'Cửa ngõ duy nhất: kiểm tra quyền, tạo task, đẩy ID vào Redis.',
+ d:['Kiểm tra quyền admin / root / sub và quyền trong từng dự án.','Khoá chapter: mỗi chapter chỉ chạy 1 task cắt khung hoặc OCR cùng lúc.','Nhận ảnh upload rồi lưu thẳng lên Google Drive.','Phát ảnh cho Web bằng link có chữ ký, có cache trong RAM.','Ghi nhật ký hoạt động cho mọi thao tác thay đổi dữ liệu, kể cả khi thất bại (D085).','Quản lý cấu trúc DB bằng Alembic.'],
+ f:'Main dừng thì Web không dùng được, nhưng task đang chạy ở worker vẫn chạy tiếp.',c:['cd main; docker compose up -d postgres redis api','docker logs -f crt-main-api']},
+pg:{t:'PostgreSQL 17',s:'Dữ liệu nghiệp vụ và trạng thái mọi task. Cổng 5432.',
+ d:['Người dùng, dự án, chapter, trang, khung, lời thoại, glossary.','<code>pipeline_tasks</code>: trạng thái, % tiến độ, worker đang giữ, ai đóng task và vì sao.','<code>material_files</code>: định dạng, dung lượng, kích thước của mọi file; <code>storage_daily_stats</code>: dung lượng theo ngày.','<code>batch_runs</code>: lịch sử chạy của batch.','<code>audit_logs</code>: nhật ký hoạt động, ai (người dùng, worker, batch) đã làm gì. DB chặn sửa và xoá.','<code>pipeline_task_events</code>: lịch sử từng task.','<code>storage_connections</code>: tài khoản Google Drive đã liên kết, token được mã hoá.'],
+ f:'Mất kết nối DB thì Main trả 503 <code>database_unavailable</code>.',c:['cd main; docker compose exec api alembic upgrade head']},
+redis:{t:'Redis 7',s:'Hàng đợi task và kênh báo tiến độ. Cổng 6379.',
+ d:['<code>panel_queue</code>, <code>ocr_queue</code>: việc cả chapter, chạy nền.','<code>panel_fast_queue</code>, <code>ocr_fast_queue</code>: việc 1 trang hoặc 1 khung, người dùng đang chờ.','Kênh pub/sub chuyển % tiến độ từ worker về Main.','Chuyển lệnh dừng task (revoke) tới worker.'],
+ f:'Chỉ chứa dữ liệu tạm. Mất Redis thì không tạo được task mới (503 <code>queue_unavailable</code>), dữ liệu nghiệp vụ vẫn còn.',c:['docker logs crt-redis']},
+drive:{t:'Google Drive',s:'Nơi duy nhất lưu ảnh. Có thùng rác _trash giữ 7 ngày.',
+ d:['<code>Project_x/Chapter_y/</code> chứa ảnh trang, <code>panels/</code> chứa ảnh khung.','DB chỉ lưu mã <code>gdrive:&lt;id&gt;</code>; chuyển thư mục thì mã không đổi.','Ảnh bị xoá vào <code>_trash</code> trước, quá 7 ngày BT-02 mới xoá hẳn.','Admin liên kết tài khoản trên Web, mục Kho lưu trữ. Main, worker, batch dùng chung.'],
+ f:'Token hết hạn thì upload, cắt khung, OCR đều lỗi. Admin bấm Liên kết lại, không cần khởi động lại gì.'},
+panel:{t:'worker-panel',s:'Cắt khung tranh bằng OpenCV, chỉ cần CPU.',
+ d:['Nhận <code>panel_queue</code> và <code>panel_fast_queue</code>.','Mỗi task cắt nhiều trang cùng lúc (<code>PANEL_PAGE_THREADS</code>, mặc định 4).','Trang lỗi tự thử lại 3 lần, vẫn lỗi thì giữ khung cũ và làm tiếp trang khác.','Xử lý ảnh trong RAM, không ghi xuống đĩa.'],
+ f:'Mất liên lạc 10 phút thì BT-04 đánh lỗi task và tự chạy lại một lần.',c:['cd worker-panel; docker compose up -d','docker logs -f crt-worker-panel']},
+ocr:{t:'worker-ocr',s:'Đọc lời thoại bằng RapidOCR + VietOCR, chạy GPU.',
+ d:['RapidOCR tìm dòng chữ, VietOCR đọc tiếng Việt và tiếng Anh.','Sắp thứ tự đọc theo hướng đọc của dự án, sửa tên riêng theo glossary.','Tải trước ảnh khung kế tiếp trong lúc GPU đọc khung hiện tại.','Không có GPU thì tự chạy bằng CPU.'],
+ f:'Đang OCR cả chapter thì việc quét lại 1 khung phải chờ, vì mặc định chỉ có 1 process.',c:['cd worker-ocr; docker compose up -d','docker logs -f crt-worker-ocr']},
+batch:{t:'Batch',s:'BT-01 dung lượng (1h), BT-02 xoá vật lý (2h), BT-03 dọn nhật ký (3h), BT-04 task kẹt và ảnh tải dở (mỗi phút).',
+ d:['<b>BT-01 · 1h sáng:</b> đối chiếu file với Drive, ghi dung lượng từng dự án và toàn hệ thống vào <code>storage_daily_stats</code>.','<b>BT-02 · 2h sáng:</b> <b>xoá hẳn</b> dự án, chapter và ảnh đã xoá quá 7 ngày, cả trên Drive lẫn trong DB. Dự án chỉ còn giữ dòng <code>projects</code>.','<b>BT-03 · 3h sáng:</b> xoá nhật ký hoạt động quá hạn: 90 ngày với đăng nhập, kết quả task, lượt batch; 1 năm với mọi thứ còn lại.','<b>BT-04 · mỗi phút:</b> bắt task kẹt theo từng nguyên nhân, ghi <code>closed_by</code>, <code>close_code</code>, <code>closed_reason</code>. Mất worker hoặc mất tin nhắn thì tự chạy lại một lần; quá 6 tiếng thì dừng. Lần tải ảnh mà trình duyệt im lặng quá 15 phút cũng bị huỷ, ảnh tải dở vào <code>_trash</code>.','Máy tắt qua giờ chạy thì khi bật lại batch chạy bù một lượt. Lịch sử nằm ở <code>batch_runs</code>.'],
+ f:'Batch tắt thì cắt khung và OCR vẫn chạy, nhưng task kẹt không tự được gỡ và rác dồn lại.',c:['cd batch; docker compose up -d','docker logs -f crt-batch','docker compose exec batch python -m app --run BT-02 --dry-run']}
+};
+const EDGES={http:'Web gọi API: đăng nhập, xem dữ liệu, upload, bấm chạy task.',ws:'Main đẩy % tiến độ xuống trình duyệt ngay khi worker báo.',mpg:'Main đọc / ghi dữ liệu nghiệp vụ và tạo dòng pipeline_tasks.',bpg:'Batch đóng task kẹt và lần tải ảnh bỏ dở, xoá hẳn dữ liệu quá 7 ngày, xoá nhật ký quá hạn, ghi dung lượng và lịch sử chạy.',send:'Message chỉ có ID (task, chapter, trang), không có ảnh hay đường dẫn.',pub:'Main nghe kênh tiến độ mà worker phát lên Redis.',qp:'worker-panel lấy việc cắt khung từ hàng đợi.',qo:'worker-ocr lấy việc đọc lời thoại; hàng đợi nhanh được ưu tiên.',wpg:'Worker tự tra đường dẫn ảnh theo ID, tự ghi kết quả và tiến độ.',wdr:'Worker tự tải ảnh trang và lưu ảnh khung, không đi qua Main.',mdr:'Main lưu ảnh upload, đọc ảnh cho người xem, chuyển ảnh bị xoá vào _trash.',bdr:'Batch đọc dung lượng file, chuyển ảnh tải dở vào _trash, xoá hẳn mục quá hạn trong _trash.'};
+// Mỗi bước: tiêu đề, giải thích, các khối + đường nối sáng lên
+const job=(w,q,qe,name)=>[
+ ['Trình duyệt gọi Main','Main kiểm tra quyền và khoá chapter.','fe http main'],
+ ['Main ghi DB','Tạo task ở trạng thái pending.','main mpg pg'],
+ ['Main đẩy ID vào Redis',`Message vào ${q}, chỉ có ID.`,'main send redis'],
+ ['Trình duyệt mở WebSocket','Sẵn sàng nhận % tiến độ.','fe ws main'],
+ [`${name} nhận việc`,'Worker lấy message khỏi hàng đợi rồi ghi trạng thái processing.',`redis ${qe} ${w} wpg pg`],
+ ['Worker tự lấy dữ liệu','Tra đường dẫn ảnh trong DB, tải ảnh từ Drive rồi xử lý.',`${w} wpg pg wdr drive`],
+ ['Báo tiến độ','Worker ghi % vào DB và phát lên Redis, Main đẩy xuống trình duyệt.',`${w} wpg pg redis pub main ws fe`],
+ ['Lưu kết quả','Ghi kết quả vào DB, task hoàn thành, chapter được mở khoá.',`${w} wpg pg`]];
+const FLOWS={
+cut:['Cắt khung',job('panel','panel_queue','qp','worker-panel')],
+ocr:['Nhận diện lời thoại',job('ocr','ocr_queue','qo','worker-ocr')],
+up:['Upload ảnh',[['Trình duyệt gửi ảnh','Chia lượt nhỏ, mỗi lượt tối đa 8 trang hoặc 40 MB.','fe http main'],['Main lưu lên Google Drive','Kiểm tra ảnh rồi lưu, tối đa 8 ảnh cùng lúc. Không ghi xuống đĩa.','main mdr drive'],['Main ghi ảnh tạm','Lưu mã gdrive vào upload_files. Ảnh chưa vào chapter.','main mpg pg'],['Gửi lượt tiếp','Trình duyệt hiện tiến độ rồi gửi tiếp. Ảnh hỏng báo ngay trên ảnh đó; mất mạng thì có nút Tiếp tục.','main http fe'],['Hoàn tất','Đủ ảnh thì Main chuyển ảnh tạm thành trang của chapter, đúng thứ tự.','fe http main mpg pg'],['Bỏ dở thì dọn','Đóng tab là huỷ ngay. Mất liên lạc quá 15 phút thì BT-04 huỷ. Ảnh đã tải vào _trash, BT-02 xoá hẳn sau 7 ngày.','batch bpg pg bdr drive']]],
+del:['Xoá ảnh',[['Người dùng bấm xoá','Trang, khung, chapter hoặc cả dự án.','fe http main'],['Main cập nhật DB','Chapter và dự án chỉ được đánh dấu đã xoá.','main mpg pg'],['Ảnh vào _trash','Chưa mất: khôi phục dự án trong 7 ngày thì ảnh về chỗ cũ.','main mdr drive'],['Quá 7 ngày, BT-02 xoá hẳn','2h sáng: xoá trên Drive trước, rồi xoá dữ liệu trong DB. Không khôi phục được nữa.','batch bdr drive bpg pg']]],
+stuck:['BT-04: task kẹt',[['Mỗi phút tìm task kẹt','Worker im lặng 10 phút, chạy quá 6 tiếng, hoặc chờ quá 30 phút không ai nhận.','batch bpg pg'],['Tìm nguyên nhân','Hỏi Redis và worker: worker tắt, worker đang bận, hay tin nhắn bị mất. Worker chỉ đang bận thì task được chờ tiếp.','batch redis'],['Đóng task và ghi lý do','Ghi ai đóng, mã lỗi và lý do vào task, rồi mở khoá chapter.','batch bpg pg'],['Tự chạy lại một lần','Chỉ khi mất worker hoặc mất tin nhắn: tạo task mới và gửi lại vào hàng đợi.','batch bpg pg redis']]],
+size:['BT-01: dung lượng',[['1h sáng, đọc file trên Drive','Lấy dung lượng, định dạng, kích thước từng file.','batch bdr drive'],['Đối chiếu với DB','Điền thông số còn thiếu vào material_files, đánh dấu file bị mất trên Drive.','batch bpg pg'],['Ghi tổng theo ngày','Dung lượng từng dự án và toàn hệ thống vào storage_daily_stats.','batch bpg pg']]],
+purge:['BT-02: xoá vật lý',[['2h sáng, khoá mục quá 7 ngày','Ghi mốc bắt đầu xoá; từ lúc này không khôi phục được.','batch bpg pg'],['Xoá trên Drive trước','Xoá hẳn thư mục ảnh. Lỗi giữa chừng thì DB còn nguyên, lượt sau xoá tiếp.','batch bdr drive'],['Xoá trong DB','Xoá mọi dữ liệu con trong một transaction. Dự án chỉ còn giữ một dòng để đối chiếu.','batch bpg pg']]]
+};
+const nodes=[...arch.querySelectorAll('.node')], edges=[...arch.querySelectorAll('.edge')];
+// Đường nối mảnh khó rê trúng: thêm vùng bắt chuột rộng, trong suốt
+for(const e of edges)for(const l of [...e.querySelectorAll('path,line')]){const h=l.cloneNode();h.setAttribute('class','hit');h.removeAttribute('marker-end');h.removeAttribute('marker-start');e.append(h)}
+
+let opened=null, flow=null, at=0, timer=null;
+const light=ids=>{arch.classList.toggle('focus',!!ids);for(const g of [...nodes,...edges])g.classList.toggle('on',!!ids&&ids.has(g.dataset.n||g.dataset.e))};
+const around=n=>{const ids=new Set([n]);for(const e of edges){const l=e.dataset.links.split(' ');if(!l.includes(n))continue;ids.add(e.dataset.e);for(const x of l)if(!(/^(panel|ocr)$/.test(n)&&/^(panel|ocr)$/.test(x)))ids.add(x)}return ids};
+// Trạng thái nền khi không rê chuột: luồng đang xem > khối đang mở > bình thường
+const rest=()=>light(flow?new Set(FLOWS[flow][1][at][2].split(' ')):opened?around(opened):null);
+const showTip=(html,x,y)=>{tip.innerHTML=html;tip.hidden=false;const r=tip.getBoundingClientRect();tip.style.left=Math.max(8,Math.min(x+14,innerWidth-r.width-8))+'px';tip.style.top=(y+18+r.height>innerHeight?Math.max(8,y-r.height-12):y+18)+'px'};
+const hideTip=()=>{tip.hidden=true};
+
+for(const g of nodes){const n=g.dataset.n,text=`<b>${NODES[n].t}</b><br>${NODES[n].s}`;
+ g.addEventListener('pointerenter',e=>{if(e.pointerType==='mouse'&&!flow)light(around(n))});
+ g.addEventListener('pointermove',e=>{if(e.pointerType==='mouse')showTip(text,e.clientX,e.clientY)});
+ g.addEventListener('pointerleave',()=>{hideTip();rest()});
+ g.addEventListener('focus',()=>{if(g.matches(':focus-visible')){const r=g.getBoundingClientRect();if(!flow)light(around(n));showTip(text,r.left,r.bottom-10)}});
+ g.addEventListener('blur',()=>{hideTip();rest()});
+ g.addEventListener('click',()=>open(n,g));
+ g.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();open(n,g)}})}
+for(const g of edges){const id=g.dataset.e;
+ g.addEventListener('pointermove',e=>{if(!flow)light(new Set([id,...g.dataset.links.split(' ')]));showTip(EDGES[id],e.clientX,e.clientY)});
+ g.addEventListener('pointerleave',()=>{hideTip();rest()})}
+
+let opener=null;
+function open(n,from){const d=NODES[n];opened=n;opener=from;hideTip();
+ drawer.innerHTML=`<button class="x" aria-label="Đóng">×</button><h3>${d.t}</h3><p class="sub">${d.s}</p><h4>Làm gì</h4><ul>${d.d.map(x=>`<li>${x}</li>`).join('')}</ul><h4>Khi có sự cố</h4><p style="margin:0;font-size:15px">${d.f}</p>${d.c?`<h4>Lệnh hay dùng</h4>${d.c.map(x=>`<div class="cmd"><code>${x}</code><button class="btn" data-copy="${x}">Chép</button></div>`).join('')}`:''}`;
+ // Khối nằm bên phải thì mở bảng bên trái để không che khối đang xem
+ const g=nodes.find(x=>x.dataset.n===n).getBoundingClientRect();
+ drawer.classList.toggle('left',g.left+g.width/2>innerWidth/2);
+ drawer.hidden=false;drawer.scrollTop=0;drawer.focus({preventScroll:true});rest()}
+function close(){if(drawer.hidden)return;drawer.hidden=true;opened=null;opener?.focus({preventScroll:true});hideTip();rest()}
+drawer.addEventListener('click',async e=>{const b=e.target.closest('button');if(!b)return;if(b.className==='x')return close();
+ try{await navigator.clipboard.writeText(b.dataset.copy);b.textContent='Đã chép'}catch{b.textContent='Không chép được'}setTimeout(()=>b.textContent='Chép',1500)});
+addEventListener('keydown',e=>{if(e.key==='Escape'){if(!drawer.hidden)close();else if(flow)stop()}});
+
+function draw(){const [name,steps]=FLOWS[flow],[t,x]=steps[at];$('player').hidden=false;
+ $('step').innerHTML=`<b>${name}, bước ${at+1}/${steps.length}: ${t}</b>${x}`;
+ $('prev').disabled=at===0;$('next').disabled=at===steps.length-1;
+ $('play').textContent=timer?'Tạm dừng':at===steps.length-1?'Xem lại':'Chạy';
+ for(const b of $('flows').children)b.setAttribute('aria-pressed',b.dataset.f===flow);rest()}
+const pause=()=>{clearInterval(timer);timer=null};
+function play(){pause();timer=setInterval(()=>{if(at<FLOWS[flow][1].length-1)at++;if(at===FLOWS[flow][1].length-1)pause();draw()},2800);draw()}
+function start(f,i=0,auto=true){close();flow=f;at=i;auto?play():(pause(),draw())}
+function stop(){pause();flow=null;$('player').hidden=true;for(const b of $('flows').children)b.setAttribute('aria-pressed',false);rest()}
+$('flows').innerHTML=Object.entries(FLOWS).map(([k,[n]])=>`<button class="btn" data-f="${k}" aria-pressed="false">${n}</button>`).join('');
+$('flows').addEventListener('click',e=>{const f=e.target.closest('button')?.dataset.f;if(f)f===flow?stop():start(f)});
+$('prev').onclick=()=>{pause();at--;draw()};$('next').onclick=()=>{pause();at++;draw()};$('stop').onclick=stop;
+$('play').onclick=()=>{if(timer){pause();draw()}else{if(at===FLOWS[flow][1].length-1)at=0;play()}};
+
+// Danh sách bước bên dưới: nhảy lên đúng bước trên sơ đồ
+document.querySelectorAll('ol.steps li').forEach((li,i)=>{const b=document.createElement('button');b.className='see';b.textContent='Xem trên sơ đồ';
+ b.onclick=()=>{const [f,k]=i<8?['cut',i]:i===8?['stuck',0]:['del',2];start(f,k,false);$('flows').scrollIntoView({block:'start',behavior:matchMedia('(prefers-reduced-motion:reduce)').matches?'auto':'smooth'})};li.append(b)});
+// Bảng service: bấm tên để mở chi tiết
+const ROWS={'Web (FE)':'fe','api (Main)':'main',postgres:'pg',redis:'redis','worker-panel':'panel','worker-panel-api':'panel','worker-ocr':'ocr','worker-ocr-api':'ocr',batch:'batch'};
+for(const td of document.querySelectorAll('tbody td:first-child')){const n=ROWS[td.textContent];if(!n)continue;const b=document.createElement('button');b.className='svc';b.textContent=td.textContent;b.onclick=()=>open(n,b);td.replaceChildren(b)}
+}
+</script>
+</div>
+<div class="pane" id="pane-db" role="tabpanel" aria-labelledby="tab-db" tabindex="-1" hidden>
 <!--db-->
 <section class="band" id="db">
 <div class="wrap">
-<h2>Các bảng trong PostgreSQL</h2>
+<h1>Các bảng trong PostgreSQL</h1>
 <p class="lead">Đang có 20 bảng, 268 trường. Rê chuột vào một bảng để thấy các bảng nối với nó, bấm vào để xem bảng dùng làm gì, ai ghi, khi nào bị xoá và ý nghĩa từng trường.</p>
 <figure style="margin-bottom:28px">
 <p class="hint">Mũi tên đi từ bảng con tới bảng nó thuộc về, ví dụ nhiều trang thuộc một chapter. Rê chuột để làm nổi các bảng nối với nhau, bấm vào bảng để xem từng trường. Dấu ↻ là trường trỏ tới dòng khác trong chính bảng đó.</p>
@@ -401,6 +563,21 @@ mark{background:color-mix(in srgb,var(--acc) 35%,transparent);color:inherit;bord
 <div class="flows" id="dbf"></div>
 <p class="hint" id="dbn" aria-live="polite"></p>
 <div class="dbgrid" id="dbg"></div>
+<h2 style="margin-top:40px">DB tự chặn những gì</h2>
+<p class="lead">Các quy tắc nằm ngay trong DB, nên code có sót kiểm tra thì dữ liệu sai vẫn không ghi vào được.</p>
+<table class="stack">
+<thead><tr><th>Phần</th><th>Quy tắc</th></tr></thead>
+<tbody>
+<tr><td>Tài khoản</td><td>Email và username không trùng nhau.</td></tr>
+<tr><td>Chapter</td><td>Một dự án không có hai chapter gốc cùng số, trừ chapter đã xoá. Mã hiển thị như <code>1-C001</code> do trigger cấp và không trùng trong dự án.</td></tr>
+<tr><td>Trang, khung</td><td>Một chapter không có hai trang cùng số. Khung phải có chiều rộng và chiều cao lớn hơn 0.</td></tr>
+<tr><td>Từ điển</td><td>Mỗi từ gốc chỉ có một cách thay trong một dự án.</td></tr>
+<tr><td>Tác vụ, batch</td><td>Mỗi task chỉ được chạy lại một lần. Mỗi batch chỉ có một lượt cho một mốc giờ.</td></tr>
+<tr><td>Kho lưu trữ</td><td>Mỗi file trên Drive chỉ có một dòng. Mỗi nhà cung cấp chỉ có một liên kết.</td></tr>
+<tr><td>Nhật ký</td><td>Trigger chặn sửa và xoá, chỉ BT-03 xoá được dòng quá 90 ngày.</td></tr>
+<tr><td>Trạng thái, phân loại</td><td>Phần lớn cột trạng thái và phân loại chỉ nhận các giá trị ghi trong từng bảng ở trên.</td></tr>
+</tbody>
+</table>
 </div>
 </section>
 <dialog id="dbx" aria-labelledby="dbt"></dialog>
@@ -523,126 +700,278 @@ $('era').onclick=e=>{const v=svg.classList.toggle('all');e.currentTarget.setAttr
 }
 </script>
 <!--/db-->
+</div>
+<!--m05-->
+<div class="pane" id="pane-m05" role="tabpanel" aria-labelledby="tab-m05" tabindex="-1" hidden>
 <section class="band">
 <div class="wrap">
-<h2>Cần biết thêm</h2>
-<div class="grid2">
-  <div class="note warn"><h3>worker-io và worker-media mới là khung</h3><p>Hai thư mục này chỉ có task <code>system.ping</code>, dành cho module sau (kịch bản, TTS, dựng video). Chưa có task nào gửi tới chúng nên sơ đồ không vẽ.</p></div>
-  <div class="note warn"><h3>Token Google Drive có thể hết hạn</h3><p>Khi đó upload, cắt khung, OCR và việc dọn Drive đều lỗi. Admin vào mục Kho lưu trữ trên Web, bấm Liên kết lại; worker và batch tự nhận khoá mới sau khoảng 30 giây.</p></div>
-  <div class="note"><h3>MinIO đang tắt</h3><p>Khối minio trong main/docker-compose.yml bị comment. Ảnh chỉ lưu trên Google Drive, không qua S3 và không lưu xuống đĩa.</p></div>
-  <div class="note"><h3>Cập nhật bảng trong DB</h3><p>Sau khi kéo code có migration mới, chạy <code>docker compose exec api alembic upgrade head</code> trong main/.</p></div>
+<h1>Module 05: cắt trang truyện thành từng khung</h1>
+<p class="lead">Đây là bước 1 của tư liệu con. Đầu vào là các trang ảnh đã chốt, đầu ra là các khung tranh có số thứ tự đọc. <b>worker-panel</b> làm việc này bằng OpenCV, chỉ cần CPU. Máy cắt trước, người dùng xem lại và sửa trên Web.</p>
+<button class="btn" data-flow="cut">Xem luồng này chạy trên sơ đồ hạ tầng</button>
+</div>
+</section>
+
+<section class="band dark">
+<div class="wrap">
+<h2>Từ lúc bấm nút tới lúc có khung</h2>
+<ol class="mflow">
+  <li><b>Bấm "Tự động cắt toàn bộ Chapter"</b><span>Main kiểm tra: tư liệu con đã chốt, chưa sang bước đọc thoại, không có task khác đang chạy. Đạt thì tạo task và đẩy ID vào <code>panel_queue</code>.</span></li>
+  <li><b>Lấy danh sách trang</b><span>worker-panel đọc trang và đường dẫn ảnh trong PostgreSQL.</span></li>
+  <li><b>Cắt nhiều trang cùng lúc</b><span>Một task cắt <code>PANEL_PAGE_THREADS</code> = 4 trang song song. Mỗi trang: tải ảnh từ Drive, tìm khung, cắt trong RAM, lưu ảnh khung lên Drive.</span></li>
+  <li><b>Xong trang nào hiện trang đó</b><span>Tiến độ kèm khung mới được đẩy qua WebSocket. Lúc này mới là bản xem trước, chưa ghi vào bảng khung.</span></li>
+  <li><b>Lưu một lần khi xong hết</b><span>Đánh số khung xuyên suốt theo đúng thứ tự trang rồi ghi vào <code>chapter_panels</code>. Ảnh khung cũ chuyển vào <code>_trash</code>.</span></li>
+  <li><b>Người dùng xem lại và sửa</b><span>Kéo, co giãn, vẽ thêm, xoá, đổi thứ tự. Khung ổn thì sang bước 2.</span></li>
+</ol>
+</div>
+</section>
+
+<section class="band">
+<div class="wrap">
+<h2>Máy tìm khung và xếp thứ tự thế nào</h2>
+<div class="split">
+<figure>
+<div class="flows" id="dirs" role="group" aria-label="Hướng đọc">
+  <button class="btn" data-d="rtl" aria-pressed="true">Phải sang trái (rtl)</button>
+  <button class="btn" data-d="ltr" aria-pressed="false">Trái sang phải (ltr)</button>
+  <button class="btn" data-d="ttb" aria-pressed="false">Cuộn dọc (ttb)</button>
+</div>
+<svg id="order" class="order" viewBox="0 0 300 400" role="img"></svg>
+<figcaption id="ordern" aria-live="polite"></figcaption>
+</figure>
+<div>
+<table class="stack">
+<thead><tr><th>Thứ tự thử</th><th>Cách làm</th></tr></thead>
+<tbody>
+<tr><td>1. Rãnh trắng</td><td>Hàng hoặc cột có hơn 96% điểm ảnh trắng được coi là rãnh. Tách trang theo hàng trước, rồi tách từng hàng theo cột.</td></tr>
+<tr><td>2. Đường viền</td><td>Chỉ dùng khi cách 1 không ra khung nào: nối các mảng tối lại rồi lấy hình chữ nhật bao quanh.</td></tr>
+<tr><td>3. Cả trang</td><td>Hai cách trên đều không ra thì lấy nguyên trang làm một khung, ví dụ trang bìa.</td></tr>
+</tbody>
+</table>
+<p class="hint" style="margin-top:12px">Trang không có rãnh trắng, tranh tràn viền hoặc khung chồng lên nhau dễ bị cắt sai, cần người dùng sửa tay. Hướng đọc lấy từ cài đặt của dự án.</p>
+</div>
 </div>
 </div>
 </section>
 
-<div class="tip" id="tip" role="tooltip" hidden></div>
-<aside class="drawer" id="drawer" aria-label="Chi tiết thành phần" tabindex="-1" hidden></aside>
+<section class="band">
+<div class="wrap">
+<h2>Trạng thái và khi có lỗi</h2>
+<ul class="chips" aria-label="Trạng thái từng trang"><li class="ok">Thành công</li><li>Chờ</li><li class="bad">Lỗi</li><li class="run">Đang cắt</li></ul>
+<div class="grid2">
+  <div class="note"><h3>Một vài trang lỗi</h3><p>Mỗi trang tự thử lại, tối đa 3 lần. Vẫn lỗi thì trang đó giữ khung cũ, các trang khác chạy tiếp. Cuối lượt có nút <b>Cắt lại … trang lỗi</b>.</p></div>
+  <div class="note"><h3>Mọi trang đều lỗi, hoặc bấm Huỷ</h3><p>Không ghi gì vào bảng khung, khung cũ còn nguyên. Ảnh khung vừa tải lên Drive được chuyển vào <code>_trash</code>.</p></div>
+  <div class="note"><h3>Worker chết giữa chừng</h3><p>Im lặng 10 phút thì BT-04 đánh lỗi task và tự chạy lại một lần.</p></div>
+  <div class="note warn"><h3>Đã đọc thoại thì khoá bước này</h3><p>Không cắt lại, không sửa khung được nữa (D090), để khung và thoại không lệch nhau. Muốn cắt lại thì tạo tư liệu con mới từ chapter cha.</p></div>
+</div>
+</div>
+</section>
+
+<section class="band">
+<div class="wrap">
+<h2>Màn hình cắt khung</h2>
+<div class="cols">
+  <div class="note"><h3>Trái: danh sách trang</h3><p>Ảnh nhỏ, số khung và trạng thái của từng trang. Bấm vào trang để mở ở giữa.</p></div>
+  <div class="note"><h3>Giữa: trang truyện</h3><p>Kéo để di chuyển khung, kéo góc để co giãn, vẽ khung mới dạng chữ nhật hoặc đa giác, cắt lại riêng trang này.</p></div>
+  <div class="note"><h3>Phải: các khung của trang</h3><p>Ảnh khung sau khi cắt, kéo thả để đổi thứ tự đọc.</p></div>
+</div>
+<h3 class="sub3">Phím tắt</h3>
+<dl class="keys">
+  <div><dt><kbd>Ctrl</kbd> <kbd>Z</kbd></dt><dd>Hoàn tác</dd></div>
+  <div><dt><kbd>Ctrl</kbd> <kbd>Y</kbd></dt><dd>Làm lại</dd></div>
+  <div><dt><kbd>Ctrl</kbd> <kbd>C</kbd> / <kbd>X</kbd> / <kbd>V</kbd></dt><dd>Chép, cắt, dán khung</dd></div>
+  <div><dt><kbd>Ctrl</kbd> <kbd>D</kbd></dt><dd>Nhân bản khung</dd></div>
+  <div><dt><kbd>Delete</kbd></dt><dd>Xoá khung đang chọn</dd></div>
+  <div><dt><kbd>R</kbd> / <kbd>P</kbd></dt><dd>Vẽ chữ nhật / đa giác</dd></div>
+  <div><dt><kbd>←</kbd> <kbd>↑</kbd> <kbd>↓</kbd> <kbd>→</kbd></dt><dd>Dịch 1 px, giữ <kbd>Shift</kbd> thì 10 px</dd></div>
+  <div><dt><kbd>Esc</kbd></dt><dd>Bỏ chọn hoặc thôi vẽ</dd></div>
+</dl>
+</div>
+</section>
+
+<section class="band">
+<div class="wrap">
+<h2>API và file code</h2>
+<p class="lead">Mọi đường dẫn bắt đầu bằng <code>/api/v1</code>.</p>
+<table class="stack">
+<thead><tr><th>Việc</th><th>API</th></tr></thead>
+<tbody>
+<tr><td>Cắt cả tư liệu con, hoặc chỉ trang lỗi</td><td><code>POST /chapters/{id}/extract-panels</code></td></tr>
+<tr><td>Cắt lại một trang</td><td><code>POST /chapter-pages/{page_id}/extract-panels</code>, đi hàng đợi nhanh</td></tr>
+<tr><td>Xem khung</td><td><code>GET /chapters/{id}/panels</code>, <code>GET /chapter-pages/{page_id}/panels</code></td></tr>
+<tr><td>Lưu khung đã sửa của một trang</td><td><code>PUT /chapter-pages/{page_id}/panels</code></td></tr>
+<tr><td>Đổi thứ tự đọc</td><td><code>PUT /chapters/{id}/panels/reorder</code></td></tr>
+<tr><td>Xoá một khung</td><td><code>DELETE /chapters/{id}/panels/{panel_id}</code></td></tr>
+<tr><td>Theo dõi, huỷ task</td><td><code>WS /ws/tasks/{task_id}</code>, <code>POST /tasks/{task_id}/cancel</code></td></tr>
+</tbody>
+</table>
+<table class="stack" style="margin-top:16px">
+<thead><tr><th>Phần</th><th>File</th></tr></thead>
+<tbody>
+<tr><td>Thuật toán tìm khung</td><td><code>worker-panel/app/services/panel_extractor.py</code></td></tr>
+<tr><td>Task Celery</td><td><code>worker-panel/app/tasks/panel_tasks.py</code></td></tr>
+<tr><td>API và nghiệp vụ</td><td><code>main/app/controllers/panel_controller.py</code>, <code>main/app/services/chapter_panel_service.py</code></td></tr>
+<tr><td>Màn hình</td><td><code>web/src/features/chapters/components/ChapterPanelsTab.tsx</code>, <code>PanelCanvasEditor.tsx</code></td></tr>
+<tr><td>Bảng dữ liệu</td><td><button class="fk" data-table="chapter_panels">chapter_panels, xem từng trường</button></td></tr>
+</tbody>
+</table>
+</div>
+</section>
+</div>
+<!--/m05-->
+<!--m06-->
+<div class="pane" id="pane-m06" role="tabpanel" aria-labelledby="tab-m06" tabindex="-1" hidden>
+<section class="band">
+<div class="wrap">
+<h1>Module 06: đọc lời thoại trong từng khung</h1>
+<p class="lead">Đây là bước 2 của tư liệu con. Đầu vào là các khung từ module 05, đầu ra là từng câu thoại có vị trí, loại, thứ tự đọc và nội dung chữ. <b>worker-ocr</b> chạy ngay trên máy bằng GPU, không gửi ảnh cho dịch vụ OCR nào bên ngoài.</p>
+<button class="btn" data-flow="ocr">Xem luồng này chạy trên sơ đồ hạ tầng</button>
+</div>
+</section>
+
+<section class="band dark">
+<div class="wrap">
+<h2>Một khung tranh đi qua các bước nào</h2>
+<ol class="mflow">
+  <li><b>Lấy ảnh khung</b><span>Tải từ Drive. Trong lúc GPU đọc khung này thì khung kế tiếp đã được tải trước.</span></li>
+  <li><b>Tìm dòng chữ</b><span>RapidOCR (PP-OCRv4) tìm vị trí từng dòng chữ trong khung.</span></li>
+  <li><b>Đọc chữ</b><span>VietOCR đọc tiếng Việt và tiếng Anh. Ngôn ngữ khác dùng Tesseract. Chữ trắng trên nền tối được đảo màu trước khi đọc.</span></li>
+  <li><b>Bỏ rác</b><span>Bỏ dòng có độ tin cậy dưới 0,35. Mẩu 1 đến 2 chữ cái phải đạt từ 0,65.</span></li>
+  <li><b>Gom thành bong bóng</b><span>Các dòng sát nhau gộp thành một câu thoại. Bong bóng có độ tin cậy trung bình dưới 0,65 bị bỏ.</span></li>
+  <li><b>Đoán loại, sửa tên riêng</b><span>Chữ trên nền tối là dẫn truyện, còn lại là thoại. Sau đó thay từ theo từ điển của dự án.</span></li>
+  <li><b>Xếp thứ tự đọc</b><span>Từ trên xuống. Cùng hàng thì theo hướng đọc của dự án.</span></li>
+  <li><b>Hiện ngay, lưu sau</b><span>Đọc xong khung nào Web hiện khung đó. Xong hết mới ghi một lần vào <code>panel_dialogues</code>.</span></li>
+</ol>
+</div>
+</section>
+
+<section class="band">
+<div class="wrap">
+<h2>Bốn loại câu thoại</h2>
+<table class="stack">
+<thead><tr><th>Loại</th><th>Là gì</th><th>Ai gán</th></tr></thead>
+<tbody>
+<tr><td><i class="dot" style="background:#52c41a"></i>Thoại (<code>speech</code>)</td><td>Nhân vật nói ra tiếng</td><td>Máy gán mặc định</td></tr>
+<tr><td><i class="dot" style="background:#1890ff"></i>Suy nghĩ (<code>thought</code>)</td><td>Nghĩ thầm trong đầu</td><td>Người dùng tự chọn, máy chưa phân biệt được</td></tr>
+<tr><td><i class="dot" style="background:#faad14"></i>Dẫn truyện (<code>narration</code>)</td><td>Lời kể, thường nằm trong hộp</td><td>Máy gán khi chữ nằm trên nền tối. Hộp nền sáng phải sửa tay</td></tr>
+<tr><td><i class="dot" style="background:#8c8c8c"></i>Hiệu ứng (<code>sfx</code>)</td><td>Âm thanh vẽ tay như BÙM, KENG</td><td>Mặc định bỏ qua. Bật được trong hộp thoại lúc bấm nhận diện</td></tr>
+</tbody>
+</table>
+</div>
+</section>
+
+<section class="band">
+<div class="wrap">
+<h2>Trạng thái và khi có lỗi</h2>
+<ul class="chips" aria-label="Trạng thái từng khung"><li class="ok">Thành công</li><li>Chờ</li><li class="bad">Lỗi</li><li class="run">Đang đọc</li></ul>
+<div class="grid2">
+  <div class="note"><h3>Một vài khung lỗi</h3><p>Mỗi khung tự thử lại, tối đa 3 lần. Vẫn lỗi thì khung đó giữ lời thoại cũ, các khung khác đọc tiếp. Cuối lượt có nút <b>Đọc lại … khung lỗi</b>.</p></div>
+  <div class="note"><h3>Mọi khung đều lỗi, hoặc bấm Huỷ</h3><p>Không ghi đè gì, lời thoại hiện có còn nguyên.</p></div>
+  <div class="note"><h3>"Cần xem lại"</h3><p>Câu có độ tin cậy dưới 80% được đánh dấu để người dùng đối chiếu với ảnh. Hay sai nhất là dấu của chữ in hoa, ví dụ LẤM và LẮM.</p></div>
+  <div class="note warn"><h3>Bắt đầu đọc thoại là khoá cắt khung</h3><p>Khung không sửa được nữa (D090). Vì vậy nên xem kỹ khung ở bước 1 trước khi bấm nhận diện.</p></div>
+</div>
+</div>
+</section>
+
+<section class="band">
+<div class="wrap">
+<h2>Màn hình lời thoại</h2>
+<div class="cols">
+  <div class="note"><h3>Trái: các khung theo trang</h3><p>Ảnh nhỏ và trạng thái từng khung. Kéo thả để đổi thứ tự.</p></div>
+  <div class="note"><h3>Giữa: ảnh khung</h3><p>Bong bóng tô màu theo loại. Bấm để chọn, kéo để chỉnh, vẽ thêm bong bóng bị sót. Quét lại được cả trang, một khung hoặc một bong bóng.</p></div>
+  <div class="note"><h3>Phải: nội dung từng câu</h3><p>Sửa chữ, đổi loại, đổi thứ tự, xoá câu rác. Chọn câu bên này thì bong bóng bên kia sáng lên và ngược lại.</p></div>
+</div>
+<h3 class="sub3">Phím tắt</h3>
+<dl class="keys">
+  <div><dt><kbd>Tab</kbd></dt><dd>Sang câu kế, <kbd>Shift</kbd> <kbd>Tab</kbd> lùi lại</dd></div>
+  <div><dt><kbd>Ctrl</kbd> <kbd>S</kbd></dt><dd>Lưu khung đang mở</dd></div>
+  <div><dt><kbd>Esc</kbd></dt><dd>Rời ô chữ</dd></div>
+  <div><dt><kbd>Delete</kbd></dt><dd>Xoá câu đang chọn, khi không gõ chữ</dd></div>
+</dl>
+</div>
+</section>
+
+<section class="band">
+<div class="wrap">
+<h2>Vì sao chọn RapidOCR + VietOCR</h2>
+<p class="lead">Đo ngày 18/11/2026 trên 30 khung của chapter 7, bản dịch tiếng Việt, GPU RTX 3050 Laptop 4 GB.</p>
+<table class="stack">
+<thead><tr><th></th><th>Tesseract (bản cũ)</th><th>RapidOCR + VietOCR (đang dùng)</th></tr></thead>
+<tbody>
+<tr><td>Thời gian mỗi khung</td><td>8,51 giây</td><td>0,75 đến 1,1 giây</td></tr>
+<tr><td>Chất lượng</td><td>Hầu hết ra rác hoặc rỗng</td><td>Đúng phần lớn câu, còn sai dấu ở một số chữ in hoa</td></tr>
+<tr><td>Chạy bằng CPU</td><td></td><td>0,90 giây mỗi khung, kết quả giống hệt GPU</td></tr>
+</tbody>
+</table>
+<table class="stack" style="margin-top:16px">
+<thead><tr><th>Biến trong <code>worker-ocr</code></th><th>Mặc định</th><th>Dùng để</th></tr></thead>
+<tbody>
+<tr><td><code>OCR_LINE_MIN_PROB</code></td><td>0,35</td><td>Ngưỡng bỏ dòng chữ rác</td></tr>
+<tr><td><code>OCR_BUBBLE_MIN_PROB</code></td><td>0,65</td><td>Ngưỡng bỏ bong bóng rác. Tăng thì ít rác hơn nhưng dễ sót thoại</td></tr>
+<tr><td><code>OCR_DEVICE</code></td><td><code>auto</code></td><td>Chọn <code>cuda</code> hoặc <code>cpu</code>. Để <code>auto</code> thì có GPU sẽ dùng GPU</td></tr>
+<tr><td><code>OCR_CONCURRENCY</code></td><td>1</td><td>Số task đọc cùng lúc. Trong mỗi task GPU vẫn đọc lần lượt từng khung</td></tr>
+</tbody>
+</table>
+</div>
+</section>
+
+<section class="band">
+<div class="wrap">
+<h2>API và file code</h2>
+<p class="lead">Mọi đường dẫn bắt đầu bằng <code>/api/v1</code>. Quét lại một trang, một khung hoặc một bong bóng đi hàng đợi nhanh <code>ocr_fast_queue</code>, Main chờ tối đa 60 giây.</p>
+<table class="stack">
+<thead><tr><th>Việc</th><th>API</th></tr></thead>
+<tbody>
+<tr><td>Đọc cả tư liệu con, hoặc chỉ khung lỗi</td><td><code>POST /chapters/{id}/extract-dialogues</code></td></tr>
+<tr><td>Đọc lại một trang</td><td><code>POST /chapters/{id}/pages/{page_id}/extract-dialogues</code></td></tr>
+<tr><td>Đọc lại một khung</td><td><code>POST /chapters/{id}/panels/{panel_id}/extract-dialogues</code></td></tr>
+<tr><td>Đọc một bong bóng</td><td><code>POST /chapters/{id}/panels/{panel_id}/ocr-box</code></td></tr>
+<tr><td>Xem lời thoại</td><td><code>GET /chapters/{id}/dialogues</code>, <code>GET /chapters/{id}/panels/{panel_id}/dialogues</code></td></tr>
+<tr><td>Lưu lời thoại của một khung</td><td><code>PUT /chapters/{id}/panels/{panel_id}/dialogues</code></td></tr>
+<tr><td>Xoá một câu</td><td><code>DELETE /chapters/{id}/dialogues/{dialogue_id}</code></td></tr>
+<tr><td>Từ điển tên riêng</td><td><code>/projects/{id}/glossaries</code>: xem, thêm, sửa, xoá</td></tr>
+</tbody>
+</table>
+<table class="stack" style="margin-top:16px">
+<thead><tr><th>Phần</th><th>File</th></tr></thead>
+<tbody>
+<tr><td>Tìm và đọc chữ</td><td><code>worker-ocr/app/services/ocr_service.py</code></td></tr>
+<tr><td>Task Celery</td><td><code>worker-ocr/app/tasks/dialogue_tasks.py</code></td></tr>
+<tr><td>API</td><td><code>main/app/controllers/dialogue_controller.py</code>, <code>glossary_controller.py</code></td></tr>
+<tr><td>Màn hình</td><td><code>web/src/features/chapters/components/ChapterDialoguesTab.tsx</code>, <code>DialogueCanvasViewer.tsx</code></td></tr>
+<tr><td>Bảng dữ liệu</td><td><button class="fk" data-table="panel_dialogues">panel_dialogues, xem từng trường</button><button class="fk" data-table="project_glossaries">project_glossaries, xem từng trường</button></td></tr>
+</tbody>
+</table>
+</div>
+</section>
+</div>
+<!--/m06-->
 <script>
 {
-const $=id=>document.getElementById(id), arch=$('arch'), tip=$('tip'), drawer=$('drawer');
-// Mỗi khối: tên, mô tả ngắn (rê chuột), việc nó làm, khi nó hỏng, lệnh hay dùng
-const NODES={
-fe:{t:'Trình duyệt (FE)',s:'Giao diện React, cổng 3000. Chỉ nói chuyện với Main.',
- d:['Gọi API qua <code>/api</code>; Vite chuyển tiếp sang Main cổng 8000.','Nhận % tiến độ qua WebSocket; mất WebSocket thì tự hỏi lại mỗi 2 giây.','Upload chia lượt nhỏ, mỗi lượt tối đa 8 trang hoặc 40 MB. Đóng tab giữa chừng thì huỷ cả lần tải.','Access token chỉ sống 15 phút và tự làm mới.'],
- f:'Tải lại trang không làm mất task: task chạy ở worker, mở lại là theo dõi tiếp.',c:['cd web; npm run dev']},
-main:{t:'Main · FastAPI',s:'Cửa ngõ duy nhất: kiểm tra quyền, tạo task, đẩy ID vào Redis.',
- d:['Kiểm tra quyền admin / root / sub và quyền trong từng dự án.','Khoá chapter: mỗi chapter chỉ chạy 1 task cắt khung hoặc OCR cùng lúc.','Nhận ảnh upload rồi lưu thẳng lên Google Drive.','Phát ảnh cho Web bằng link có chữ ký, có cache trong RAM.','Ghi nhật ký hoạt động cho mọi thao tác thay đổi dữ liệu, kể cả khi thất bại (D085).','Quản lý cấu trúc DB bằng Alembic.'],
- f:'Main dừng thì Web không dùng được, nhưng task đang chạy ở worker vẫn chạy tiếp.',c:['cd main; docker compose up -d postgres redis api','docker logs -f crt-main-api']},
-pg:{t:'PostgreSQL 17',s:'Dữ liệu nghiệp vụ và trạng thái mọi task. Cổng 5432.',
- d:['Người dùng, dự án, chapter, trang, khung, lời thoại, glossary.','<code>pipeline_tasks</code>: trạng thái, % tiến độ, worker đang giữ, ai đóng task và vì sao.','<code>material_files</code>: định dạng, dung lượng, kích thước của mọi file; <code>storage_daily_stats</code>: dung lượng theo ngày.','<code>batch_runs</code>: lịch sử chạy của batch.','<code>audit_logs</code>: nhật ký hoạt động, ai (người dùng, worker, batch) đã làm gì. DB chặn sửa và xoá.','<code>pipeline_task_events</code>: lịch sử từng task.','<code>storage_connections</code>: tài khoản Google Drive đã liên kết, token được mã hoá.'],
- f:'Mất kết nối DB thì Main trả 503 <code>database_unavailable</code>.',c:['cd main; docker compose exec api alembic upgrade head']},
-redis:{t:'Redis 7',s:'Hàng đợi task và kênh báo tiến độ. Cổng 6379.',
- d:['<code>panel_queue</code>, <code>ocr_queue</code>: việc cả chapter, chạy nền.','<code>panel_fast_queue</code>, <code>ocr_fast_queue</code>: việc 1 trang hoặc 1 khung, người dùng đang chờ.','Kênh pub/sub chuyển % tiến độ từ worker về Main.','Chuyển lệnh dừng task (revoke) tới worker.'],
- f:'Chỉ chứa dữ liệu tạm. Mất Redis thì không tạo được task mới (503 <code>queue_unavailable</code>), dữ liệu nghiệp vụ vẫn còn.',c:['docker logs crt-redis']},
-drive:{t:'Google Drive',s:'Nơi duy nhất lưu ảnh. Có thùng rác _trash giữ 7 ngày.',
- d:['<code>Project_x/Chapter_y/</code> chứa ảnh trang, <code>panels/</code> chứa ảnh khung.','DB chỉ lưu mã <code>gdrive:&lt;id&gt;</code>; chuyển thư mục thì mã không đổi.','Ảnh bị xoá vào <code>_trash</code> trước, quá 7 ngày BT-02 mới xoá hẳn.','Admin liên kết tài khoản trên Web, mục Kho lưu trữ. Main, worker, batch dùng chung.'],
- f:'Token hết hạn thì upload, cắt khung, OCR đều lỗi. Admin bấm Liên kết lại, không cần khởi động lại gì.'},
-panel:{t:'worker-panel',s:'Cắt khung tranh bằng OpenCV, chỉ cần CPU.',
- d:['Nhận <code>panel_queue</code> và <code>panel_fast_queue</code>.','Mỗi task cắt nhiều trang cùng lúc (<code>PANEL_PAGE_THREADS</code>, mặc định 4).','Trang lỗi tự thử lại 3 lần, vẫn lỗi thì giữ khung cũ và làm tiếp trang khác.','Xử lý ảnh trong RAM, không ghi xuống đĩa.'],
- f:'Mất liên lạc 10 phút thì BT-04 đánh lỗi task và tự chạy lại một lần.',c:['cd worker-panel; docker compose up -d','docker logs -f crt-worker-panel']},
-ocr:{t:'worker-ocr',s:'Đọc lời thoại bằng RapidOCR + VietOCR, chạy GPU.',
- d:['RapidOCR tìm dòng chữ, VietOCR đọc tiếng Việt và tiếng Anh.','Sắp thứ tự đọc theo hướng đọc của dự án, sửa tên riêng theo glossary.','Tải trước ảnh khung kế tiếp trong lúc GPU đọc khung hiện tại.','Không có GPU thì tự chạy bằng CPU.'],
- f:'Đang OCR cả chapter thì việc quét lại 1 khung phải chờ, vì mặc định chỉ có 1 process.',c:['cd worker-ocr; docker compose up -d','docker logs -f crt-worker-ocr']},
-batch:{t:'Batch',s:'BT-01 dung lượng (1h), BT-02 xoá vật lý (2h), BT-03 dọn nhật ký (3h), BT-04 task kẹt và ảnh tải dở (mỗi phút).',
- d:['<b>BT-01 · 1h sáng:</b> đối chiếu file với Drive, ghi dung lượng từng dự án và toàn hệ thống vào <code>storage_daily_stats</code>.','<b>BT-02 · 2h sáng:</b> <b>xoá hẳn</b> dự án, chapter và ảnh đã xoá quá 7 ngày, cả trên Drive lẫn trong DB. Dự án chỉ còn giữ dòng <code>projects</code>.','<b>BT-03 · 3h sáng:</b> xoá nhật ký hoạt động quá hạn: 90 ngày với đăng nhập, kết quả task, lượt batch; 1 năm với mọi thứ còn lại.','<b>BT-04 · mỗi phút:</b> bắt task kẹt theo từng nguyên nhân, ghi <code>closed_by</code>, <code>close_code</code>, <code>closed_reason</code>. Mất worker hoặc mất tin nhắn thì tự chạy lại một lần; quá 6 tiếng thì dừng. Lần tải ảnh mà trình duyệt im lặng quá 15 phút cũng bị huỷ, ảnh tải dở vào <code>_trash</code>.','Máy tắt qua giờ chạy thì khi bật lại batch chạy bù một lượt. Lịch sử nằm ở <code>batch_runs</code>.'],
- f:'Batch tắt thì cắt khung và OCR vẫn chạy, nhưng task kẹt không tự được gỡ và rác dồn lại.',c:['cd batch; docker compose up -d','docker logs -f crt-batch','docker compose exec batch python -m app --run BT-02 --dry-run']}
-};
-const EDGES={http:'Web gọi API: đăng nhập, xem dữ liệu, upload, bấm chạy task.',ws:'Main đẩy % tiến độ xuống trình duyệt ngay khi worker báo.',mpg:'Main đọc / ghi dữ liệu nghiệp vụ và tạo dòng pipeline_tasks.',bpg:'Batch đóng task kẹt và lần tải ảnh bỏ dở, xoá hẳn dữ liệu quá 7 ngày, xoá nhật ký quá hạn, ghi dung lượng và lịch sử chạy.',send:'Message chỉ có ID (task, chapter, trang), không có ảnh hay đường dẫn.',pub:'Main nghe kênh tiến độ mà worker phát lên Redis.',qp:'worker-panel lấy việc cắt khung từ hàng đợi.',qo:'worker-ocr lấy việc đọc lời thoại; hàng đợi nhanh được ưu tiên.',wpg:'Worker tự tra đường dẫn ảnh theo ID, tự ghi kết quả và tiến độ.',wdr:'Worker tự tải ảnh trang và lưu ảnh khung, không đi qua Main.',mdr:'Main lưu ảnh upload, đọc ảnh cho người xem, chuyển ảnh bị xoá vào _trash.',bdr:'Batch đọc dung lượng file, chuyển ảnh tải dở vào _trash, xoá hẳn mục quá hạn trong _trash.'};
-// Mỗi bước: tiêu đề, giải thích, các khối + đường nối sáng lên
-const job=(w,q,qe,name)=>[
- ['Trình duyệt gọi Main','Main kiểm tra quyền và khoá chapter.','fe http main'],
- ['Main ghi DB','Tạo task ở trạng thái pending.','main mpg pg'],
- ['Main đẩy ID vào Redis',`Message vào ${q}, chỉ có ID.`,'main send redis'],
- ['Trình duyệt mở WebSocket','Sẵn sàng nhận % tiến độ.','fe ws main'],
- [`${name} nhận việc`,'Worker lấy message khỏi hàng đợi rồi ghi trạng thái processing.',`redis ${qe} ${w} wpg pg`],
- ['Worker tự lấy dữ liệu','Tra đường dẫn ảnh trong DB, tải ảnh từ Drive rồi xử lý.',`${w} wpg pg wdr drive`],
- ['Báo tiến độ','Worker ghi % vào DB và phát lên Redis, Main đẩy xuống trình duyệt.',`${w} wpg pg redis pub main ws fe`],
- ['Lưu kết quả','Ghi kết quả vào DB, task hoàn thành, chapter được mở khoá.',`${w} wpg pg`]];
-const FLOWS={
-cut:['Cắt khung',job('panel','panel_queue','qp','worker-panel')],
-ocr:['Nhận diện lời thoại',job('ocr','ocr_queue','qo','worker-ocr')],
-up:['Upload ảnh',[['Trình duyệt gửi ảnh','Chia lượt nhỏ, mỗi lượt tối đa 8 trang hoặc 40 MB.','fe http main'],['Main lưu lên Google Drive','Kiểm tra ảnh rồi lưu, tối đa 8 ảnh cùng lúc. Không ghi xuống đĩa.','main mdr drive'],['Main ghi ảnh tạm','Lưu mã gdrive vào upload_files. Ảnh chưa vào chapter.','main mpg pg'],['Gửi lượt tiếp','Trình duyệt hiện tiến độ rồi gửi tiếp. Ảnh hỏng báo ngay trên ảnh đó; mất mạng thì có nút Tiếp tục.','main http fe'],['Hoàn tất','Đủ ảnh thì Main chuyển ảnh tạm thành trang của chapter, đúng thứ tự.','fe http main mpg pg'],['Bỏ dở thì dọn','Đóng tab là huỷ ngay. Mất liên lạc quá 15 phút thì BT-04 huỷ. Ảnh đã tải vào _trash, BT-02 xoá hẳn sau 7 ngày.','batch bpg pg bdr drive']]],
-del:['Xoá ảnh',[['Người dùng bấm xoá','Trang, khung, chapter hoặc cả dự án.','fe http main'],['Main cập nhật DB','Chapter và dự án chỉ được đánh dấu đã xoá.','main mpg pg'],['Ảnh vào _trash','Chưa mất: khôi phục dự án trong 7 ngày thì ảnh về chỗ cũ.','main mdr drive'],['Quá 7 ngày, BT-02 xoá hẳn','2h sáng: xoá trên Drive trước, rồi xoá dữ liệu trong DB. Không khôi phục được nữa.','batch bdr drive bpg pg']]],
-stuck:['BT-04: task kẹt',[['Mỗi phút tìm task kẹt','Worker im lặng 10 phút, chạy quá 6 tiếng, hoặc chờ quá 30 phút không ai nhận.','batch bpg pg'],['Tìm nguyên nhân','Hỏi Redis và worker: worker tắt, worker đang bận, hay tin nhắn bị mất. Worker chỉ đang bận thì task được chờ tiếp.','batch redis'],['Đóng task và ghi lý do','Ghi ai đóng, mã lỗi và lý do vào task, rồi mở khoá chapter.','batch bpg pg'],['Tự chạy lại một lần','Chỉ khi mất worker hoặc mất tin nhắn: tạo task mới và gửi lại vào hàng đợi.','batch bpg pg redis']]],
-size:['BT-01: dung lượng',[['1h sáng, đọc file trên Drive','Lấy dung lượng, định dạng, kích thước từng file.','batch bdr drive'],['Đối chiếu với DB','Điền thông số còn thiếu vào material_files, đánh dấu file bị mất trên Drive.','batch bpg pg'],['Ghi tổng theo ngày','Dung lượng từng dự án và toàn hệ thống vào storage_daily_stats.','batch bpg pg']]],
-purge:['BT-02: xoá vật lý',[['2h sáng, khoá mục quá 7 ngày','Ghi mốc bắt đầu xoá; từ lúc này không khôi phục được.','batch bpg pg'],['Xoá trên Drive trước','Xoá hẳn thư mục ảnh. Lỗi giữa chừng thì DB còn nguyên, lượt sau xoá tiếp.','batch bdr drive'],['Xoá trong DB','Xoá mọi dữ liệu con trong một transaction. Dự án chỉ còn giữ một dòng để đối chiếu.','batch bpg pg']]]
-};
-const nodes=[...arch.querySelectorAll('.node')], edges=[...arch.querySelectorAll('.edge')];
-// Đường nối mảnh khó rê trúng: thêm vùng bắt chuột rộng, trong suốt
-for(const e of edges)for(const l of [...e.querySelectorAll('path,line')]){const h=l.cloneNode();h.setAttribute('class','hit');h.removeAttribute('marker-end');h.removeAttribute('marker-start');e.append(h)}
+const $=id=>document.getElementById(id), tabs=[...document.querySelectorAll('#tabs [role=tab]')];
+// Tab nằm trong địa chỉ (#m05, #m06) nên gửi link là mở đúng tab
+function tab(k,push=true){if(!tabs.some(t=>t.dataset.p===k))k='infra';
+ for(const t of tabs){const on=t.dataset.p===k;t.setAttribute('aria-selected',on);t.tabIndex=on?0:-1;$('pane-'+t.dataset.p).hidden=!on}$('tip').hidden=true;
+ if(push){history.pushState(null,'','#'+k);scrollTo(0,0)}}
+$('tabs').addEventListener('click',e=>{const t=e.target.closest('[role=tab]');if(t)tab(t.dataset.p)});
+$('tabs').addEventListener('keydown',e=>{const d={ArrowRight:1,ArrowLeft:-1}[e.key];if(!d)return;e.preventDefault();const t=tabs[(tabs.indexOf(document.activeElement)+d+tabs.length)%tabs.length];tab(t.dataset.p);t.focus()});
+addEventListener('popstate',()=>tab(location.hash.slice(1),false));
+tab(location.hash.slice(1),false);
+// Từ tab module nhảy sang sơ đồ hoặc bảng dữ liệu ở tab Hạ tầng / Database
+document.addEventListener('click',e=>{const f=e.target.closest('[data-flow]'),t=e.target.closest('[data-table]');
+ if(f){tab('infra');const b=document.querySelector(`#flows [data-f=${f.dataset.flow}]`);if(b.getAttribute('aria-pressed')!=='true')b.click();$('flows').scrollIntoView({block:'center'})}
+ if(t){tab('db');const b=document.querySelector(`#dbg [data-t=${t.dataset.table}]`);b.scrollIntoView({block:'center'});b.click()}});
 
-let opened=null, flow=null, at=0, timer=null;
-const light=ids=>{arch.classList.toggle('focus',!!ids);for(const g of [...nodes,...edges])g.classList.toggle('on',!!ids&&ids.has(g.dataset.n||g.dataset.e))};
-const around=n=>{const ids=new Set([n]);for(const e of edges){const l=e.dataset.links.split(' ');if(!l.includes(n))continue;ids.add(e.dataset.e);for(const x of l)if(!(/^(panel|ocr)$/.test(n)&&/^(panel|ocr)$/.test(x)))ids.add(x)}return ids};
-// Trạng thái nền khi không rê chuột: luồng đang xem > khối đang mở > bình thường
-const rest=()=>light(flow?new Set(FLOWS[flow][1][at][2].split(' ')):opened?around(opened):null);
-const showTip=(html,x,y)=>{tip.innerHTML=html;tip.hidden=false;const r=tip.getBoundingClientRect();tip.style.left=Math.max(8,Math.min(x+14,innerWidth-r.width-8))+'px';tip.style.top=(y+18+r.height>innerHeight?Math.max(8,y-r.height-12):y+18)+'px'};
-const hideTip=()=>{tip.hidden=true};
-
-for(const g of nodes){const n=g.dataset.n,text=`<b>${NODES[n].t}</b><br>${NODES[n].s}`;
- g.addEventListener('pointerenter',e=>{if(e.pointerType==='mouse'&&!flow)light(around(n))});
- g.addEventListener('pointermove',e=>{if(e.pointerType==='mouse')showTip(text,e.clientX,e.clientY)});
- g.addEventListener('pointerleave',()=>{hideTip();rest()});
- g.addEventListener('focus',()=>{if(g.matches(':focus-visible')){const r=g.getBoundingClientRect();if(!flow)light(around(n));showTip(text,r.left,r.bottom-10)}});
- g.addEventListener('blur',()=>{hideTip();rest()});
- g.addEventListener('click',()=>open(n,g));
- g.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();open(n,g)}})}
-for(const g of edges){const id=g.dataset.e;
- g.addEventListener('pointermove',e=>{if(!flow)light(new Set([id,...g.dataset.links.split(' ')]));showTip(EDGES[id],e.clientX,e.clientY)});
- g.addEventListener('pointerleave',()=>{hideTip();rest()})}
-
-let opener=null;
-function open(n,from){const d=NODES[n];opened=n;opener=from;hideTip();
- drawer.innerHTML=`<button class="x" aria-label="Đóng">×</button><h3>${d.t}</h3><p class="sub">${d.s}</p><h4>Làm gì</h4><ul>${d.d.map(x=>`<li>${x}</li>`).join('')}</ul><h4>Khi có sự cố</h4><p style="margin:0;font-size:15px">${d.f}</p>${d.c?`<h4>Lệnh hay dùng</h4>${d.c.map(x=>`<div class="cmd"><code>${x}</code><button class="btn" data-copy="${x}">Chép</button></div>`).join('')}`:''}`;
- // Khối nằm bên phải thì mở bảng bên trái để không che khối đang xem
- const g=nodes.find(x=>x.dataset.n===n).getBoundingClientRect();
- drawer.classList.toggle('left',g.left+g.width/2>innerWidth/2);
- drawer.hidden=false;drawer.scrollTop=0;drawer.focus({preventScroll:true});rest()}
-function close(){if(drawer.hidden)return;drawer.hidden=true;opened=null;opener?.focus({preventScroll:true});hideTip();rest()}
-drawer.addEventListener('click',async e=>{const b=e.target.closest('button');if(!b)return;if(b.className==='x')return close();
- try{await navigator.clipboard.writeText(b.dataset.copy);b.textContent='Đã chép'}catch{b.textContent='Không chép được'}setTimeout(()=>b.textContent='Chép',1500)});
-addEventListener('keydown',e=>{if(e.key==='Escape'){if(!drawer.hidden)close();else if(flow)stop()}});
-
-function draw(){const [name,steps]=FLOWS[flow],[t,x]=steps[at];$('player').hidden=false;
- $('step').innerHTML=`<b>${name}, bước ${at+1}/${steps.length}: ${t}</b>${x}`;
- $('prev').disabled=at===0;$('next').disabled=at===steps.length-1;
- $('play').textContent=timer?'Tạm dừng':at===steps.length-1?'Xem lại':'Chạy';
- for(const b of $('flows').children)b.setAttribute('aria-pressed',b.dataset.f===flow);rest()}
-const pause=()=>{clearInterval(timer);timer=null};
-function play(){pause();timer=setInterval(()=>{if(at<FLOWS[flow][1].length-1)at++;if(at===FLOWS[flow][1].length-1)pause();draw()},2800);draw()}
-function start(f,i=0,auto=true){close();flow=f;at=i;auto?play():(pause(),draw())}
-function stop(){pause();flow=null;$('player').hidden=true;for(const b of $('flows').children)b.setAttribute('aria-pressed',false);rest()}
-$('flows').innerHTML=Object.entries(FLOWS).map(([k,[n]])=>`<button class="btn" data-f="${k}" aria-pressed="false">${n}</button>`).join('');
-$('flows').addEventListener('click',e=>{const f=e.target.closest('button')?.dataset.f;if(f)f===flow?stop():start(f)});
-$('prev').onclick=()=>{pause();at--;draw()};$('next').onclick=()=>{pause();at++;draw()};$('stop').onclick=stop;
-$('play').onclick=()=>{if(timer){pause();draw()}else{if(at===FLOWS[flow][1].length-1)at=0;play()}};
-
-// Danh sách bước bên dưới: nhảy lên đúng bước trên sơ đồ
-document.querySelectorAll('ol.steps li').forEach((li,i)=>{const b=document.createElement('button');b.className='see';b.textContent='Xem trên sơ đồ';
- b.onclick=()=>{const [f,k]=i<8?['cut',i]:i===8?['stuck',0]:['del',2];start(f,k,false);$('flows').scrollIntoView({block:'start',behavior:matchMedia('(prefers-reduced-motion:reduce)').matches?'auto':'smooth'})};li.append(b)});
-// Bảng service: bấm tên để mở chi tiết
-const ROWS={'Web (FE)':'fe','api (Main)':'main',postgres:'pg',redis:'redis','worker-panel':'panel','worker-panel-api':'panel','worker-ocr':'ocr','worker-ocr-api':'ocr',batch:'batch'};
-for(const td of document.querySelectorAll('tbody td:first-child')){const n=ROWS[td.textContent];if(!n)continue;const b=document.createElement('button');b.className='svc';b.textContent=td.textContent;b.onclick=()=>open(n,b);td.replaceChildren(b)}
+// Hình minh hoạ thứ tự đọc: cùng một trang, đổi hướng thì đổi số
+const PAGE=[[12,12,276,104],[12,126,132,120],[154,126,134,120],[12,256,176,132],[198,256,90,132]];
+const STRIP=[[52,10,196,84],[52,108,196,70],[52,192,196,108],[52,314,196,76]];
+const NOTE={rtl:'Manga Nhật: từ trên xuống, cùng hàng thì đọc bên phải trước.',ltr:'Comic, manhua: từ trên xuống, cùng hàng thì đọc bên trái trước.',ttb:'Webtoon: chỉ xếp từ trên xuống dưới.'};
+function order(d){const b=(d==='ttb'?STRIP:PAGE).slice().sort((p,q)=>p[1]-q[1]||(d==='rtl'?q[0]-p[0]:p[0]-q[0]));
+ const c=b.map(([x,y,w,h])=>[x+w/2,y+h/2]);
+ $('order').innerHTML='<rect class="pg" x="1" y="1" width="298" height="398" rx="4"/>'+b.map(([x,y,w,h])=>`<rect class="pn" x="${x}" y="${y}" width="${w}" height="${h}" rx="3"/>`).join('')+`<polyline points="${c.map(p=>p.join()).join(' ')}"/>`+c.map(([x,y],i)=>`<g style="animation-delay:${i*90}ms"><circle cx="${x}" cy="${y}" r="17"/><text x="${x}" y="${y+6}">${i+1}</text></g>`).join('');
+ $('order').setAttribute('aria-label',NOTE[d]);$('ordern').textContent=NOTE[d];
+ for(const t of $('dirs').children)t.setAttribute('aria-pressed',t.dataset.d===d)}
+$('dirs').addEventListener('click',e=>{const t=e.target.closest('button');if(t)order(t.dataset.d)});
+order('rtl');
 }
 </script>
 

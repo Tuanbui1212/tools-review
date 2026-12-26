@@ -2,6 +2,8 @@
 
 Nơi **bàn luận, lên kế hoạch và chốt** mọi thứ trước khi code. Quy tắc làm việc: [00-process/working-rules.md](00-process/working-rules.md).
 
+Xem nhanh hệ thống đang chạy: mở [HA_TANG_HE_THONG.html](HA_TANG_HE_THONG.html) bằng trình duyệt. Trang có bốn tab: Hạ tầng, Database, Module 05 (cắt khung), Module 06 (lời thoại).
+
 ## Cấu trúc dự án
 
 ```
