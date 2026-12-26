@@ -9,7 +9,9 @@ dependencies = [
     "pydantic>=2.9,<3",
     "pydantic-settings>=2.6,<3",
     "celery>=5.4,<6",
-    "redis>=5.2,<6",
+    # kombu (Celery) cần khi dùng Redis làm broker; thiếu thì Celery không khởi động được
+    "packaging>=24.0",
+    "redis>=6.1.0",
     # Package dùng chung ../shared (DB + Google Drive, D075): cài trước bằng pip install ../shared
     "crt-shared",
 ]

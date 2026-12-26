@@ -1,6 +1,6 @@
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, File, Query, Response, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, Query, Response, UploadFile, status
 
 from app.core.dependencies import CurrentUser, MediaViewer, get_chapter_service
 from app.core.errors import PayloadTooLargeError
@@ -112,7 +112,11 @@ def upload_images(
     actor: CurrentUser,
     service: ChapterServiceDep,
     files: list[UploadFile] = File(...),
+    # Web gửi chapter thành nhiều lượt nhỏ theo đúng thứ tự người dùng sắp (kéo thả / tên
+    # file): keep_order=true giữ nguyên thứ tự gửi. Mặc định sắp tự nhiên theo tên file.
+    keep_order: bool = Form(False),
 ) -> list[ChapterPageRead]:
+    service.check_can_upload(actor, chapter_id)
     raw_files: list[tuple[str, bytes]] = []
     total = 0
     for f in files:
@@ -127,7 +131,7 @@ def upload_images(
             )
         raw_files.append((name, content))
 
-    service.upload_images(actor, chapter_id, raw_files)
+    service.upload_images(actor, chapter_id, raw_files, keep_order=keep_order)
     return service.list_pages(actor, chapter_id)
 
 
@@ -138,6 +142,7 @@ def upload_zip(
     service: ChapterServiceDep,
     file: UploadFile = File(...),
 ) -> list[ChapterPageRead]:
+    service.check_can_upload(actor, chapter_id)
     zip_content = _read_limited(
         file, MAX_ZIP_SIZE_BYTES, "File ZIP vượt quá dung lượng tối đa 300MB"
     )

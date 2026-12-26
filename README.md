@@ -38,7 +38,7 @@ tools/
 ├── worker-ocr/   Worker OCR: nhận diện lời thoại M06 (Celery, GPU)   → chạy bằng Docker
 ├── worker-io/    Worker IO: xử lý file (Celery)                       → chạy bằng Docker
 ├── worker-media/ Worker Media: dựng video (Celery)                    → chạy bằng Docker
-├── batch/     Batch dọn dẹp mỗi phút (project riêng): task kẹt, _trash Drive, ảnh mồ côi
+├── batch/     Batch (project riêng): BT-01 dung lượng, BT-02 xoá vật lý, BT-03 dọn nhật ký, BT-04 task kẹt
 ├── shared/    Package dùng chung crt_shared: kho Google Drive + đọc / ghi DB của pipeline (D075)
 ├── web/       Web giao diện (React + TypeScript)            → cd web && npm run dev
 └── Docs/      Tài liệu
@@ -113,6 +113,8 @@ npm run dev          # Web → http://localhost:3000
 
 Mở http://localhost:3000, đăng nhập bằng `admin` / `password` (hoặc tài khoản bạn tự tạo).
 
+**Liên kết Google Drive (nơi lưu ảnh):** đăng nhập bằng tài khoản admin, mở menu **Kho lưu trữ**, bấm **Liên kết Google Drive**. Làm trên trình duyệt của máy đang chạy Main. `main/.env` cần có sẵn `GOOGLE_DRIVE_CLIENT_ID` và `GOOGLE_DRIVE_CLIENT_SECRET`; worker và batch tự dùng chung liên kết này (cần cùng client ID / secret trong `.env` của chúng). Khi trang báo "Hết hạn đăng nhập" thì bấm **Liên kết lại**.
+
 ### Bước 3 — Worker cắt khung + Worker OCR (bắt buộc cho M05, M06)
 
 ```powershell
@@ -142,7 +144,7 @@ docker compose up -d --build     # OCR lời thoại (M06), cần GPU, image ~10
 
 Khi Worker chạy, `/api/health` của Main sẽ báo `"worker": true`.
 
-### Bước 4 — Batch dọn dẹp (process riêng, không nằm trong Main)
+### Bước 4 — Batch (process riêng, không nằm trong Main)
 
 ```bash
 cd batch
@@ -150,14 +152,22 @@ copy .env.example .env           # điền CÙNG bộ khoá GOOGLE_DRIVE_* với
 docker compose up -d --build
 ```
 
-Mỗi phút batch làm các việc sau:
+Batch làm các việc sau (giờ Việt Nam):
 
-- dọn task kẹt;
-- xoá hẳn ảnh đã nằm trong `_trash` trên Google Drive quá 7 ngày;
-- xoá hẳn chapter / dự án đã xoá quá 7 ngày;
-- chuyển ảnh mồ côi vào `_trash`.
+| Mã | Lịch | Việc |
+|---|---|---|
+| BT-01 | 01:00 | Đối chiếu file với Google Drive, tổng hợp dung lượng |
+| BT-02 | 02:00 | Xoá hẳn dự án, chapter, ảnh đã xoá quá 7 ngày (chỉ giữ dòng dự án trong DB) |
+| BT-03 | 03:00 | Xoá nhật ký hoạt động quá hạn: 90 ngày với đăng nhập, kết quả task, lượt batch; 1 năm với mọi thứ còn lại |
+| BT-04 | Mỗi phút | Bắt task kẹt, ghi lý do, tự chạy lại một lần khi mất worker |
 
-Ảnh chỉ lưu trên Google Drive (D073), máy chủ không có thư mục storage. Batch là project riêng (`batch/app`, image ~500 MB), tự đọc / ghi PostgreSQL + Drive bằng `shared/` giống worker, cấu hình ở `batch/.env`. Chi tiết: `batch/README.md`, D074, D077.
+**Batch nào xoá gì:** BT-02 xoá dữ liệu (dự án, chapter, ảnh đã xoá mềm). BT-03 xoá nhật ký hoạt động. BT-01 và BT-04 không xoá ảnh hay dữ liệu.
+
+Máy tắt qua giờ chạy thì khi bật lại, batch chạy bù một lượt. Thử mà không xoá gì: `docker compose exec batch python -m app --run BT-02 --dry-run`.
+
+Bản này cần bảng mới trong DB: chạy `alembic upgrade head` ở Main **trước** khi bật batch.
+
+Ảnh chỉ lưu trên Google Drive (D073), máy chủ không có thư mục storage. Batch là project riêng (`batch/app`, image ~500 MB), tự đọc / ghi PostgreSQL + Drive bằng `shared/` giống worker, cấu hình ở `batch/.env`. Chi tiết: `batch/README.md`, `Docs/02-design/architecture/batch.md`, D080–D084.
 
 ---
 

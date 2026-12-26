@@ -1,4 +1,5 @@
 from celery import Celery
+from crt_shared.celery_support import BROKER_TRANSPORT_OPTIONS
 from kombu import Queue
 
 from app.core.config import get_settings
@@ -18,5 +19,6 @@ celery_app.conf.update(
     task_default_queue="io_queue",
     timezone="UTC",
     task_acks_late=True,
+    broker_transport_options=BROKER_TRANSPORT_OPTIONS,
     worker_prefetch_multiplier=1,
 )

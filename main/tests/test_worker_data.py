@@ -111,6 +111,52 @@ def test_worker_discard_moves_unused_images_to_trash(
     assert _storage().is_trashed(refs[0])  # vào _trash, batch xoá hẳn sau 7 ngày (D074)
 
 
+def _panel(page_id: int, ref: str, n: int = 1) -> dict:
+    return {
+        "chapter_page_id": page_id,
+        "panel_number": n,
+        "panel_index_in_page": n,
+        "bbox_x": 0,
+        "bbox_y": 0,
+        "bbox_width": 10,
+        "bbox_height": 10,
+        "is_full_page": False,
+        "image_path": ref,
+    }
+
+
+def test_recut_defers_old_images_to_trash_until_worker_says(
+    env_factory: Callable[..., Env],  # noqa: F811
+    worker,
+) -> None:
+    """Cắt lại: lưu panel mới xong KHÔNG bỏ ảnh cũ vào _trash ngay; worker báo hoàn thành
+    trước rồi mới dọn (song song), người dùng không phải chờ ở 95%."""
+    client, _ = worker
+    env = env_factory(pages=2)
+    p1, p2 = env.page_ids
+    old = [
+        *client.upload_panel_images(env.chapter_id, p1, [("a.jpg", _img(40, 40))]),
+        *client.upload_panel_images(env.chapter_id, p2, [("b.jpg", _img(40, 40))]),
+    ]
+    client.save_panels_batch(env.chapter_id, [_panel(p1, old[0]), _panel(p2, old[1], 2)])
+
+    new = client.upload_panel_images(env.chapter_id, p1, [("c.jpg", _img(40, 40))])
+    later: list[str] = []
+    # trang 2 cắt lỗi -> giữ panel + ảnh cũ của trang 2
+    client.save_panels_batch(env.chapter_id, [_panel(p1, new[0])], [p2], trash_later=later)
+
+    assert later == [old[0]]  # chỉ ảnh cũ của trang được thay
+    assert _storage().is_live(old[0])  # chưa bị dọn
+    assert [p["image_path"] for p in env.panels()] == [new[0], old[1]]
+
+    client.discard_files(env.chapter_id, later, reason="panel_replaced")
+    assert _storage().is_trashed(old[0])
+    assert _storage().is_live(old[1]) and _storage().is_live(new[0])
+    # dọn nhầm ảnh đang dùng -> giữ nguyên
+    client.discard_files(env.chapter_id, [new[0]], reason="panel_replaced")
+    assert _storage().is_live(new[0])
+
+
 def test_worker_cannot_write_to_deleted_chapter(
     env_factory: Callable[..., Env],  # noqa: F811
     worker,

@@ -1,8 +1,8 @@
-# Batch dọn dẹp (D074, D077): project RIÊNG, tách khỏi API Main. Mỗi phút 1 lượt:
-#   1. dọn task kẹt / quá giờ / mất worker (D072)
-#   2. xoá HẲN file / thư mục nằm trong _trash trên Google Drive quá TRASH_RETENTION_DAYS ngày
-#   3. xoá hẳn khỏi DB chapter / dự án đã xoá mềm quá TRASH_RETENTION_DAYS ngày
-#   4. dò file mồ côi trên Drive (không DB nào trỏ tới) -> _trash
+# Batch (D074, D077, D080): project RIÊNG, tách khỏi API Main. Giờ Việt Nam:
+#   BT-01 01:00     đối chiếu file với Google Drive, tổng hợp dung lượng
+#   BT-02 02:00     xoá VẬT LÝ dữ liệu đã xoá mềm quá TRASH_RETENTION_DAYS ngày (Drive + DB)
+#   BT-03 03:00     xoá nhật ký hoạt động quá hạn (90 ngày / 1 năm)
+#   BT-04 mỗi phút  bắt task kẹt, ghi lý do, tự chạy lại 1 lần khi mất worker
 # Tự đọc / ghi PostgreSQL + Google Drive bằng ../shared (crt_shared), giống worker (D075).
 # Cần PostgreSQL + Redis của Main đang chạy và khoá Google Drive trong batch/.env.
 # Chạy 2 bản cùng lúc vẫn an toàn: chỉ 1 bản giữ khoá leader làm việc, bản kia chờ thay.

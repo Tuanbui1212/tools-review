@@ -10,7 +10,7 @@ ACTIVE_STATUSES = ("pending", "processing")
 TERMINAL_STATUSES = ("completed", "error", "failed", "cancelled")
 # Task chạy nền ghi đè panel / lời thoại của cả chapter: mỗi chapter chỉ chạy 1 task loại này
 CHAPTER_LOCK_TASK_TYPES = ("ai.extract_panels", "ai.extract_dialogues")
-# Khoá dọn task kẹt: crt_shared.task_sweeper.SWEEP_ADVISORY_LOCK_KEY (dùng chung Main + batch)
+# Task kẹt do BT-04 xử lý: batch/app/jobs/bt04_stuck_tasks.py (D083)
 
 
 class PipelineTaskRepository(BaseRepository[PipelineTask]):
@@ -104,6 +104,8 @@ class PipelineTaskRepository(BaseRepository[PipelineTask]):
         status: str | None = None,
         result: dict | None = None,
         error_message: str | None = None,
+        closed_by: str | None = None,
+        close_code: str | None = None,
         commit: bool = True,
     ) -> PipelineTask:
         """commit=False: chỉ gán giá trị, service tự commit (gộp cùng event / việc khác)."""
@@ -120,6 +122,10 @@ class PipelineTaskRepository(BaseRepository[PipelineTask]):
             task.result = result
         if error_message is not None:
             task.error_message = error_message
+        if closed_by is not None:  # ai đóng task, vì sao (D083)
+            task.closed_by = closed_by
+            task.close_code = close_code
+            task.closed_reason = error_message
 
         if commit:
             self.db.commit()

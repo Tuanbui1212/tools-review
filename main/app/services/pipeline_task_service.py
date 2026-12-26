@@ -7,9 +7,9 @@ from typing import Any
 
 import redis
 from crt_shared.pipeline_store import PipelineStore, redis_publisher
-from crt_shared.task_sweeper import StaleVerdict, SweepConfig, TaskSweeper, stale_verdict
 from sqlalchemy.orm import Session
 
+from app.core.audit import audit_note
 from app.core.config import get_settings
 from app.core.errors import AppError, ConflictError, ServiceUnavailableError
 from app.core.logging_setup import task_logger
@@ -122,6 +122,7 @@ class PipelineTaskService:
         payload_data = payload or {}
 
         # 1. Lưu bản ghi pending vào DB (kèm dòng lịch sử "created")
+        audit_note(task_id=task_uuid)
         task = self.repo.add(
             PipelineTask(
                 task_id=task_uuid,
@@ -174,6 +175,8 @@ class PipelineTaskService:
                 status="error",
                 stage_message="Không đẩy được tác vụ vào hàng đợi",
                 error_message=reason,
+                closed_by="main",
+                close_code="DISPATCH_FAILED",
                 commit=False,
             )
             self._event(
@@ -258,6 +261,7 @@ class PipelineTaskService:
 
     def cancel_task(self, task: PipelineTask, actor: User | None = None) -> PipelineTask:
         """Người dùng huỷ task đang chờ / đang chạy (hoặc đang bị treo)."""
+        self.db.refresh(task, with_for_update=True)
         if task.status in TERMINAL_STATUSES:
             raise ConflictError("task_finished", "Tác vụ đã kết thúc, không thể huỷ")
         try:
@@ -271,6 +275,8 @@ class PipelineTaskService:
             status="cancelled",
             stage_message="Đã huỷ tác vụ",
             error_message="Người dùng đã huỷ tác vụ",
+            closed_by="user",
+            close_code="USER_CANCELLED",
             commit=False,
         )
         self._event(
@@ -294,35 +300,6 @@ class PipelineTaskService:
         )
         self._publish_event(task)
         return task
-
-    # ------------------------------------------------------------------ bộ dọn task kẹt
-
-    def sweep_config(self) -> SweepConfig:
-        s = self.settings
-        return SweepConfig(
-            stale_processing_minutes=s.task_stale_processing_minutes,
-            stale_pending_minutes=s.task_stale_pending_minutes,
-            max_runtime_minutes=s.task_max_runtime_minutes,
-            max_runtime_overrides=dict(s.task_max_runtime_overrides),
-            sync_stale_minutes=s.task_sync_stale_minutes,
-        )
-
-    def stale_verdict(self, task: PipelineTask, now: datetime) -> StaleVerdict | None:
-        """Task có bị kẹt không, vì sao (cùng quy tắc batch dùng: crt_shared.task_sweeper)."""
-        row = {c.key: getattr(task, c.key) for c in PipelineTask.__table__.columns}
-        return stale_verdict(row, now, self.sweep_config())
-
-    def sweep_stale_tasks(self, now: datetime | None = None) -> int:
-        """1 lượt dọn task kẹt — lệnh tay `python -m app.cli sweep-tasks`. Lượt dọn định kỳ do
-        process batch (thư mục batch/) chạy, cùng code crt_shared.task_sweeper (D077)."""
-        swept = TaskSweeper(
-            self.db,
-            self.sweep_config(),
-            publisher=redis_publisher(self.settings.redis_url),
-            revoke=lambda task_id: revoke_task(task_id),
-        ).sweep(now)
-        self.db.expire_all()
-        return len(swept)
 
     # ------------------------------------------------------------------ task đồng bộ
 
@@ -397,6 +374,8 @@ class PipelineTaskService:
             status=status,
             stage_message=stage,
             error_message=error,
+            closed_by="main",
+            close_code="SYNC_FAILED" if status == "error" else None,
             commit=False,
         )
         self._event(

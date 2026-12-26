@@ -5,6 +5,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.core.audit import audit_changes, audit_note
 from app.core.errors import BadRequestError, ConflictError, NotFoundError
 from app.core.media_url import sign_media_url
 from app.integrations.file_storage import sniff_mime
@@ -42,20 +43,25 @@ class ChapterService:
         self.ingest_service = ingest_service or ImageIngestService()
         self.access = ProjectAccess(db)
 
-    def _commit(self) -> None:
+    def _commit(self, *, number: int | None = None) -> None:
         try:
             self.db.commit()
         except IntegrityError as exc:
             self.db.rollback()
+            if number is not None:
+                raise self._number_exists(number) from exc
             raise ConflictError("conflict", "Dữ liệu bị trùng lặp hoặc xung đột") from exc
+
+    @staticmethod
+    def _number_exists(number: int) -> ConflictError:
+        return ConflictError(
+            "chapter_number_exists", f"Tập truyện số {number} đã tồn tại trong dự án"
+        )
 
     def _ensure_number_free(self, project_id: int, number: int, chapter_id: int | None) -> None:
         existing = self.chapter_repo.get_by_project_and_number(project_id, number)
         if existing and existing.id != chapter_id:
-            raise ConflictError(
-                "chapter_number_exists",
-                f"Tập truyện số {number} đã tồn tại trong dự án",
-            )
+            raise self._number_exists(number)
 
     # ------------------------------------------------------------------ chapter
 
@@ -77,6 +83,12 @@ class ChapterService:
         )
 
     def create_chapter(self, actor: User, project_id: int, data: ChapterCreate) -> Chapter:
+        audit_note(
+            message="Tạo chapter {number}{of_project}",
+            target_name=f"Chapter {data.chapter_number}",
+            number=data.chapter_number,
+            title=data.title,
+        )
         self.access.project_for_edit(actor, project_id)
         self._ensure_number_free(project_id, data.chapter_number, None)
 
@@ -98,8 +110,13 @@ class ChapterService:
             storage_dir=storage_dir,
             created_by_id=actor.id,
         )
-        self.chapter_repo.add(chapter)
-        self._commit()
+        self.db.add(chapter)
+        try:
+            self._commit(number=data.chapter_number)
+        except ConflictError:
+            self.ingest_service.trash_files([storage_dir], "chapter_create_failed")
+            raise
+        audit_note(chapter=chapter)
         return chapter
 
     def get_chapter(self, actor: User, chapter_id: int) -> Chapter:
@@ -108,27 +125,34 @@ class ChapterService:
 
     def update_chapter(self, actor: User, chapter_id: int, data: ChapterUpdate) -> Chapter:
         chapter, _ = self.access.chapter_for_edit(actor, chapter_id)
+        after = data.model_dump(exclude_none=True)
+        audit_note(changes=audit_changes({k: getattr(chapter, k) for k in after}, after))
 
-        if data.chapter_number is not None and data.chapter_number != chapter.chapter_number:
-            self._ensure_number_free(chapter.project_id, data.chapter_number, chapter.id)
-
-            # Đổi tên thư mục chapter trên Google Drive (chưa có thì để lần upload sau tạo)
-            storage = self.ingest_service.storage
-            if storage.owns(chapter.storage_dir):
-                try:
-                    storage.rename_folder(chapter.storage_dir, f"Chapter_{data.chapter_number}")
-                except Exception as e:
-                    logger.warning(f"Lỗi khi đổi tên thư mục Google Drive: {e}")
-
-            chapter.chapter_number = data.chapter_number
+        new_number = data.chapter_number
+        renumbered = new_number is not None and new_number != chapter.chapter_number
+        if renumbered:
+            self._ensure_number_free(chapter.project_id, new_number, chapter.id)
+            audit_note(
+                message="Đổi số chapter {old_number} thành chapter {new_number}{of_project}",
+                old_number=chapter.chapter_number,
+                new_number=new_number,
+            )
+            chapter.chapter_number = new_number
 
         if data.title is not None:
             chapter.title = data.title
         if data.status is not None:
             chapter.status = data.status
 
-        self.chapter_repo.add(chapter)
-        self._commit()
+        self._commit(number=new_number)
+
+        # DB đã nhận số mới rồi mới đổi tên thư mục Drive (chưa có thì để lần upload sau tạo)
+        storage = self.ingest_service.storage
+        if renumbered and storage.owns(chapter.storage_dir):
+            try:
+                storage.rename_folder(chapter.storage_dir, f"Chapter_{new_number}")
+            except Exception as e:
+                logger.warning(f"Lỗi khi đổi tên thư mục Google Drive: {e}")
         return chapter
 
     def delete_chapter(self, actor: User, chapter_id: int) -> None:
@@ -139,26 +163,33 @@ class ChapterService:
         """
         chapter, _ = self.access.chapter_for_delete(actor, chapter_id)
         lock_idle_chapter(self.db, chapter)
-        self.chapter_repo.soft_delete(chapter)
+        self.chapter_repo.soft_delete(chapter, actor.id)
         StorageCleanupService(self.db, self.ingest_service.storage).trash_chapter_folder(
             chapter, f"chapter_deleted:{chapter.id}"
         )
 
     # -------------------------------------------------------------------- pages
 
+    def check_can_upload(self, actor: User, chapter_id: int) -> None:
+        """Kiểm tra quyền trước khi đọc file vào RAM; nhật ký cũng biết chapter nào khi 413."""
+        self.access.chapter_for_edit(actor, chapter_id)
+
     def upload_images(
         self,
         actor: User,
         chapter_id: int,
         raw_files: list[tuple[str, bytes]],
+        *,
+        keep_order: bool = False,
     ) -> list[ChapterPage]:
         if not raw_files:
             raise BadRequestError("no_files", "Không có file ảnh nào được chọn")
+        audit_note(message="Tải {files} ảnh lên {target}{of_project}", files=len(raw_files))
         return self._ingest(
             actor,
             chapter_id,
             lambda chapter, current_max, hashes: self.ingest_service.process_raw_images(
-                chapter, raw_files, current_max, hashes
+                chapter, raw_files, current_max, hashes, keep_order=keep_order
             ),
         )
 
@@ -168,13 +199,15 @@ class ChapterService:
         chapter_id: int,
         zip_content: bytes,
     ) -> list[ChapterPage]:
-        return self._ingest(
+        pages = self._ingest(
             actor,
             chapter_id,
             lambda chapter, current_max, hashes: self.ingest_service.process_zip_file(
                 chapter, zip_content, current_max, hashes
             ),
         )
+        audit_note(message="Tải file ZIP ({pages_added} ảnh) lên {target}{of_project}")
+        return pages
 
     def _ingest(self, actor: User, chapter_id: int, process) -> list[ChapterPage]:
         """Nạp trang mới vào chapter.
@@ -205,6 +238,11 @@ class ChapterService:
             self.db.rollback()
             self.ingest_service.trash_files([p.file_path for p in pages], "upload_failed")
             raise
+        audit_note(
+            pages_added=len(pages),
+            duplicates=sum(p.is_duplicate_hash for p in pages),
+            total_pages=chapter.total_pages,
+        )
         return pages
 
     def list_pages(self, actor: User, chapter_id: int) -> list[ChapterPageRead]:
@@ -240,6 +278,7 @@ class ChapterService:
     ) -> list[ChapterPageRead]:
         chapter, _ = self.access.chapter_for_edit(actor, chapter_id)
         lock_idle_chapter(self.db, chapter)
+        audit_note(pages=len(page_ids))
         try:
             self.page_repo.reorder_pages(chapter, page_ids)
         except ValueError as e:
@@ -257,6 +296,7 @@ class ChapterService:
         page = self.page_repo.get_by_id(page_id)
         if not page or page.chapter_id != chapter.id:
             raise NotFoundError("page_not_found", "Không tìm thấy trang ảnh")
+        audit_note(target_name=f"Trang {page.page_number}", filename=page.original_filename)
 
         files = [page.file_path, *self._panel_image_paths(page_id=page.id)]
         self.page_repo.delete_page_and_reindex(chapter, page)
@@ -272,6 +312,11 @@ class ChapterService:
 
         panel_files = self._panel_image_paths(chapter_id=chapter.id)
         page_files = self.page_repo.clear_all_pages(chapter)
+        audit_note(
+            message="Xoá hết {pages} trang của {target}{of_project}",
+            pages=len(page_files),
+            panels=len(panel_files),
+        )
         self._commit()
         self.ingest_service.trash_files(page_files + panel_files, "pages_cleared")
 

@@ -4,6 +4,7 @@ from sqlalchemy import (
     BigInteger,
     Boolean,
     CheckConstraint,
+    Computed,
     DateTime,
     ForeignKey,
     Index,
@@ -66,6 +67,15 @@ class Chapter(IdMixin, TimestampMixin, Base):
         ForeignKey("users.id", ondelete="SET NULL"),
     )
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # PostgreSQL tự tính từ deleted_at (D082), không gán tay
+    is_deleted: Mapped[bool] = mapped_column(
+        Boolean, Computed("deleted_at IS NOT NULL", persisted=True), nullable=False
+    )
+    deleted_by: Mapped[int | None] = mapped_column(
+        BigInteger, ForeignKey("users.id", ondelete="SET NULL")
+    )
+    # BT-02 đã bắt đầu xoá vật lý: không khôi phục được nữa
+    purge_started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     project = relationship("Project", backref="chapters")
     created_by = relationship("User", foreign_keys=[created_by_id])

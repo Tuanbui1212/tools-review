@@ -12,6 +12,11 @@ from pathlib import Path
 # Test lưu file ảnh trong RAM (MemoryStorage): không gọi Google Drive, không ghi xuống đĩa (D073)
 os.environ["STORAGE_BACKEND"] = "memory"
 os.environ["LOG_DIR"] = tempfile.mkdtemp(prefix="crt-test-logs-")
+# Mọi kết nối mặc định của app (SessionLocal, ghi nhật ký) cũng vào DB test, không vào DB dev
+TEST_DATABASE_URL = os.environ.get(
+    "TEST_DATABASE_URL", "postgresql+psycopg://crt:crt@localhost:5432/crt_test"
+)
+os.environ["DATABASE_URL"] = TEST_DATABASE_URL
 
 import pytest
 from alembic.config import Config
@@ -19,9 +24,10 @@ from fastapi.testclient import TestClient
 from sqlalchemy import Engine, create_engine, text
 from sqlalchemy.engine import URL, make_url
 from sqlalchemy.exc import OperationalError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, sessionmaker
 
 from alembic import command
+from app.core.audit import set_audit_session_factory
 from app.core.config import get_settings
 from app.core.security import hash_password
 
@@ -31,9 +37,6 @@ from app.main import app
 from app.models.user import User
 
 MAIN_DIR = Path(__file__).resolve().parents[1]
-TEST_DATABASE_URL = os.environ.get(
-    "TEST_DATABASE_URL", "postgresql+psycopg://crt:crt@localhost:5432/crt_test"
-)
 DEFAULT_PASSWORD = "password123"
 
 
@@ -83,11 +86,20 @@ def db_session(db_engine: Engine) -> Iterator[Session]:
         conn.execute(
             text(
                 "TRUNCATE project_invitations, project_members, projects, "
-                "refresh_tokens, users RESTART IDENTITY CASCADE"
+                "refresh_tokens, users, audit_logs RESTART IDENTITY CASCADE"
             )
         )
+    set_audit_session_factory(sessionmaker(bind=db_engine))
     with Session(db_engine, expire_on_commit=False) as session:
         yield session
+
+
+@pytest.fixture(autouse=True)
+def _audit_only_with_test_db() -> Iterator[None]:
+    """Nhật ký hoạt động chỉ được ghi khi test có dùng DB test (fixture db_session bật lên)."""
+    set_audit_session_factory(None)
+    yield
+    set_audit_session_factory(None)
 
 
 @pytest.fixture

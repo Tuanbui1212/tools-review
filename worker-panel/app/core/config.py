@@ -21,6 +21,9 @@ class Settings(BaseSettings):
     # "memory" chỉ dùng cho test.
     storage_backend: str = "google_drive"
     media_cache_mb: int = 128
+    # Số trang cắt cùng lúc trong 1 task (luồng trong 1 process; khác PANEL_CONCURRENCY là số
+    # process Celery). Chủ yếu chờ Google Drive nên 4 là vừa; 1 = cắt lần lượt như trước.
+    panel_page_threads: int = 4
     google_drive_client_id: str | None = None
     google_drive_client_secret: str | None = None
     google_drive_refresh_token: str | None = None

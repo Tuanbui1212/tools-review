@@ -59,19 +59,7 @@ Index: (`status`, `target`, `run_by`) để Main tìm nhanh task cần giao.
 
 ## `audit_logs`
 
-| Cột | Kiểu | Ghi chú |
-|---|---|---|
-| id | BIGINT | PK |
-| actor_id | BIGINT | FK → users |
-| action | TEXT | NN; ví dụ `script.update`, `member.invite` |
-| target_type | TEXT | `project` / `chapter` / `script`… |
-| target_id | BIGINT | |
-| project_id | BIGINT | FK → projects; để lọc nhanh |
-| changes | JSONB | giá trị trước / sau |
-| client | TEXT | `app` / `web` |
-| created_at | TIMESTAMPTZ | NN |
-
-Chỉ thêm, không sửa, không xoá. Root dùng bảng này để xem sub đang làm gì.
+Đã làm (D085, migration `0018_audit_logs`): cột, quy tắc ghi và API ở [module-14](../../03-modules/module-14-nhat-ky-hoat-dong.md). Chỉ thêm, không sửa, không xoá.
 
 ## `ai_usage` — chi phí AI trả phí
 

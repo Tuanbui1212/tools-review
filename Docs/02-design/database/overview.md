@@ -16,7 +16,8 @@ users ─┬─< project_members >─ projects ─┬─< characters ─< charac
                                                       ├─< tasks >─ workers
                                                       └─< gate_reviews
 
-files            : mọi file (ảnh, audio, video) — được các bảng khác tham chiếu
+material_files   : thông số mọi file (ảnh, audio, video), khớp theo storage_ref (D081)
+storage_daily_stats, batch_runs : dung lượng theo ngày, lịch sử batch (D080, D081)
 presets, system_settings, ai_providers : cấu hình
 audit_logs, ai_usage, usage_limits     : theo dõi
 ```
@@ -27,7 +28,7 @@ audit_logs, ai_usage, usage_limits     : theo dõi
 
 | Bước | Ghi vào bảng |
 |---|---|
-| S1 | `files`, `pages` |
+| S1 | `material_files`, `pages` |
 | S2 | `chapters` (số chapter, chống trùng bằng `pages.phash`) |
 | S3 | `panels` |
 | S4 | `text_regions` |

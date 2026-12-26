@@ -2,13 +2,17 @@ import concurrent.futures
 import hashlib
 import io
 import logging
+import lzma
 import re
 import uuid
 import zipfile
+import zlib
 from pathlib import Path
 
+from crt_shared.panel_image import upright
 from PIL import Image
 
+from app.core.audit import audit_note
 from app.core.errors import NotFoundError
 from app.integrations.file_storage import FileMissingError, FileStorage, get_file_storage
 from app.models.chapter import Chapter, ChapterPage
@@ -16,7 +20,7 @@ from app.models.chapter import Chapter, ChapterPage
 logger = logging.getLogger(__name__)
 
 ALLOWED_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp"}
-ALLOWED_PIL_FORMATS = {"JPEG", "PNG", "WEBP"}
+ALLOWED_PIL_FORMATS = {"JPEG", "MPO", "PNG", "WEBP"}  # MPO: JPEG kèm ảnh phụ (máy ảnh, điện thoại)
 MAX_IMAGE_SIZE_BYTES = 20 * 1024 * 1024  # 20 MB
 MAX_ZIP_SIZE_BYTES = 300 * 1024 * 1024  # 300 MB
 MAX_UNCOMPRESSED_SIZE_BYTES = 1024 * 1024 * 1024  # 1 GB
@@ -26,7 +30,7 @@ MAX_UPLOAD_BATCH_BYTES = 500 * 1024 * 1024  # tổng 1 lần tải nhiều ảnh
 
 def natural_sort_key(s: str) -> list[int | str]:
     """Tách số và chữ để sắp xếp tên file tự nhiên (1.jpg < 2.jpg < 10.jpg)."""
-    return [int(text) if text.isdigit() else text.lower() for text in re.split(r"(\d+)", s)]
+    return [int(text) if text.isdecimal() else text.lower() for text in re.split(r"(\d+)", s)]
 
 
 class ImageIngestService:
@@ -88,9 +92,12 @@ class ImageIngestService:
         try:
             with Image.open(io.BytesIO(content)) as img:
                 img_format = img.format
-                width, height = img.size
+                img.load()  # giải mã thật: ảnh tải dở / hỏng bị từ chối ngay
+                width, height = upright(img).size
         except Exception as e:
-            raise ValueError(f"File {filename} không phải là file ảnh hợp lệ: {e}") from e
+            raise ValueError(
+                f"File {filename} không phải là file ảnh hợp lệ hoặc đã bị hỏng"
+            ) from e
 
         if img_format not in ALLOWED_PIL_FORMATS:
             raise ValueError(f"Định dạng ảnh {img_format} của {filename} không được hỗ trợ")
@@ -107,15 +114,20 @@ class ImageIngestService:
         raw_files: list[tuple[str, bytes]],  # list of (filename, bytes)
         current_max_page: int,
         existing_hashes: set[str],
+        *,
+        keep_order: bool = False,
     ) -> list[ChapterPage]:
-        """Xử lý danh sách các file ảnh tải lên trực tiếp (lưu lên Google Drive)."""
+        """Xử lý danh sách các file ảnh tải lên trực tiếp (lưu lên Google Drive).
+
+        Trang mới nối tiếp sau trang cuối hiện có, nên Web gửi 1 chapter thành nhiều lượt nhỏ
+        lần lượt vẫn ra đúng thứ tự. keep_order=True: giữ thứ tự gửi (người dùng đã kéo thả
+        sắp xếp); mặc định sắp tự nhiên theo tên file.
+        """
         if len(raw_files) + chapter.total_pages > MAX_PAGES_PER_CHAPTER:
             raise ValueError(f"Chapter không thể vượt quá {MAX_PAGES_PER_CHAPTER} trang")
 
-        # Sắp xếp tự nhiên theo tên file
-        raw_files.sort(key=lambda x: natural_sort_key(x[0]))
-
-        folder = self.ensure_chapter_folder(chapter)
+        if not keep_order:
+            raw_files.sort(key=lambda x: natural_sort_key(x[0]))
 
         # 1. Xác thực và chuẩn bị metadata cho toàn bộ danh sách ảnh trước
         items_to_process: list[dict] = []
@@ -150,6 +162,9 @@ class ImageIngestService:
                 }
             )
             page_idx += 1
+
+        # Mọi ảnh hợp lệ rồi mới tạo thư mục trên Drive (bị từ chối thì không để lại thư mục thừa)
+        folder = self.ensure_chapter_folder(chapter)
 
         # 2. Hàm lưu trữ cho một trang đơn lẻ
         def _upload_single_page(item: dict) -> ChapterPage:
@@ -214,17 +229,15 @@ class ImageIngestService:
 
                 # Lọc file ảnh
                 valid_entries: list[tuple[str, bytes]] = []
+                file_count = sum(not info.is_dir() for info in zf.infolist())
                 for zip_info in zf.infolist():
                     if zip_info.is_dir():
                         continue
 
                     raw_name = zip_info.filename
                     # Bỏ qua file rác hệ điều hành
-                    if (
-                        raw_name.startswith("__MACOSX/")
-                        or "/." in raw_name
-                        or raw_name.startswith(".")
-                    ):
+                    parts = [p for p in raw_name.split("/") if p not in ("", ".")]
+                    if "__MACOSX" in parts or any(p.startswith(".") for p in parts):
                         continue
 
                     ext = Path(raw_name).suffix.lower()
@@ -237,8 +250,13 @@ class ImageIngestService:
                     valid_entries.append((clean_name, file_bytes))
 
         except zipfile.BadZipFile as e:
-            raise ValueError(f"Tệp không phải là định dạng ZIP hợp lệ: {e}") from e
+            raise ValueError("File ZIP bị hỏng hoặc không đúng định dạng") from e
+        except (RuntimeError, OSError, EOFError, zlib.error, lzma.LZMAError) as e:
+            # Có mật khẩu, kiểu nén không hỗ trợ (NotImplementedError), dữ liệu nén bị hỏng
+            raise ValueError(f"Không giải nén được file ZIP: {e}") from e
 
+        # skipped: file không phải ảnh / file rác hệ điều hành trong ZIP
+        audit_note(files=file_count, skipped=file_count - len(valid_entries))
         if not valid_entries:
             raise ValueError("Không tìm thấy file ảnh hợp lệ (.jpg, .png, .webp) trong file ZIP")
 
@@ -262,8 +280,8 @@ class ImageIngestService:
 
     def trash_files(self, file_refs: list[str | None], reason: str = "deleted") -> int:
         """Chuyển nhiều file vào `_trash` trên Drive (D074), bỏ qua lỗi. Batch xoá hẳn sau
-        TRASH_RETENTION_DAYS ngày. File không chuyển được (Drive lỗi) thành file mồ côi, batch dò
-        file mồ côi sẽ chuyển sau. Trả số file đã chuyển."""
+        TRASH_RETENTION_DAYS ngày. File không chuyển được (Drive lỗi) thì nằm lại thư mục
+        chapter, mất khi chapter bị xoá hẳn. Trả số file đã chuyển."""
         moved = 0
         for ref in dict.fromkeys(r for r in file_refs if r):
             if not self.storage.owns(ref):

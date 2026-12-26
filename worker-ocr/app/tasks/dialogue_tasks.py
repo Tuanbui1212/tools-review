@@ -1,5 +1,8 @@
+import concurrent.futures
+import contextvars
 import time
 import traceback
+from collections.abc import Callable
 from typing import Any
 
 from app.clients.data_client import DataClient, get_data_client
@@ -78,6 +81,7 @@ def _process_panel(
     ocr_engine: str,
     detect_sfx: bool,
     glossary: list[dict[str, Any]],
+    preloaded: tuple[bytes | None, str | None] | None = None,
 ) -> list[dict[str, Any]]:
     p_start = time.time()
     panel_id = panel["id"]
@@ -85,7 +89,11 @@ def _process_panel(
 
     log_dialogue(f"\n--- ID Khung: {panel_id} (Page: {page_id}) ---")
 
-    img_bytes, loaded_from = _load_panel_bytes(panel, data, chapter_id)
+    # Ảnh đã tải trước (trong lúc GPU đọc khung trước) thì dùng luôn, không có thì tải bây giờ
+    if preloaded and preloaded[0]:
+        img_bytes, loaded_from = preloaded
+    else:
+        img_bytes, loaded_from = _load_panel_bytes(panel, data, chapter_id)
 
     if not img_bytes:
         raise FileNotFoundError(f"Không tải được ảnh của khung {panel_id}")
@@ -109,32 +117,100 @@ def _process_panel(
     return bubbles
 
 
+PanelDone = Callable[[int, int, dict[str, Any], list[dict[str, Any]] | None, str | None], None]
+
+
 def _ocr_panels(
     panels: list[dict[str, Any]],
     on_progress: Any = None,
+    *,
+    on_panel_done: PanelDone | None = None,
+    should_stop: Callable[[], bool] | None = None,
     **process_kwargs: Any,
 ) -> tuple[list[dict[str, Any]], list[int], list[dict[str, Any]]]:
-    """OCR từng khung, mỗi khung tự thử lại 3 lần. Trả (câu thoại, id khung OK, khung lỗi)."""
+    """OCR từng khung, mỗi khung tự thử lại 3 lần. Trả (câu thoại, id khung OK, khung lỗi).
+
+    GPU vẫn đọc lần lượt từng khung; ảnh khung KẾ TIẾP được tải trước từ Drive trong lúc GPU
+    đọc khung hiện tại (bỏ thời gian chờ mạng ~1s/khung).
+    on_panel_done(idx, total, panel, câu thoại | None, lỗi | None): gọi ngay khi xong 1 khung.
+    should_stop(): True thì dừng (người dùng huỷ), các khung còn lại bỏ qua.
+    """
     dialogues: list[dict[str, Any]] = []
     ok_ids: list[int] = []
     failed: list[dict[str, Any]] = []
-    for idx, panel in enumerate(panels, start=1):
-        bubbles, error = run_with_retry(
-            lambda panel=panel: _process_panel(panel, **process_kwargs),
-            label=f"Khung {panel['id']}",
-            log=log_dialogue,
-        )
-        if error is None:
-            dialogues.extend(bubbles)
-            ok_ids.append(panel["id"])
-        else:
-            failed.append(
-                {"id": panel["id"], "page_id": panel["chapter_page_id"], "error": error}
+    data = process_kwargs.get("data")
+    chapter_id = process_kwargs.get("chapter_id")
+
+    prefetch_pool = concurrent.futures.ThreadPoolExecutor(
+        max_workers=1, thread_name_prefix="ocr-prefetch"
+    )
+    with prefetch_pool as pre:
+
+        def _prefetch(i: int) -> concurrent.futures.Future | None:
+            if i >= len(panels) or data is None:
+                return None
+            # copy_context: dòng log của luồng tải trước vẫn mang mã task
+            return pre.submit(
+                contextvars.copy_context().run, _load_panel_bytes, panels[i], data, chapter_id
             )
-            log_dialogue(f"  -> [BỎ QUA] Khung {panel['id']} lỗi sau 3 lần thử: {error}")
-        if on_progress:
-            on_progress(idx, len(panels))
+
+        nxt = _prefetch(0)
+        for idx, panel in enumerate(panels, start=1):
+            if should_stop and should_stop():
+                log_dialogue(f"  -> [DỪNG] Bỏ qua {len(panels) - idx + 1} khung còn lại.")
+                break
+            cur, nxt = nxt, _prefetch(idx)
+            pending = [cur]
+
+            def _attempt(panel: dict[str, Any] = panel, pending: list = pending) -> list[dict]:
+                fut = pending.pop() if pending else None  # chỉ lần thử đầu dùng ảnh tải trước
+                preloaded = None
+                if fut is not None:
+                    try:
+                        preloaded = fut.result()
+                    except Exception:  # noqa: BLE001 - tải trước lỗi thì tải lại bình thường
+                        preloaded = None
+                return _process_panel(panel, preloaded=preloaded, **process_kwargs)
+
+            bubbles, error = run_with_retry(
+                _attempt, label=f"Khung {panel['id']}", log=log_dialogue
+            )
+            if error is None:
+                dialogues.extend(bubbles)
+                ok_ids.append(panel["id"])
+            else:
+                failed.append(
+                    {"id": panel["id"], "page_id": panel["chapter_page_id"], "error": error}
+                )
+                log_dialogue(f"  -> [BỎ QUA] Khung {panel['id']} lỗi sau 3 lần thử: {error}")
+            if on_panel_done:
+                on_panel_done(idx, len(panels), panel, bubbles, error)
+            if on_progress:
+                on_progress(idx, len(panels))
     return dialogues, ok_ids, failed
+
+
+def _live_panel(
+    panel: dict[str, Any], bubbles: list[dict[str, Any]] | None, error: str | None
+) -> dict[str, Any]:
+    """Kết quả 1 khung gửi kèm tiến độ: web hiện ngay (bản xem trước, CHƯA lưu DB)."""
+    item: dict[str, Any] = {"panel_id": panel["id"], "page_id": panel["chapter_page_id"]}
+    if error is not None:
+        return {**item, "status": "error", "error": error[:300]}
+    rows = [
+        {
+            "dialogue_order": i,
+            "bbox_x": b["bbox_x"],
+            "bbox_y": b["bbox_y"],
+            "bbox_width": b["bbox_width"],
+            "bbox_height": b["bbox_height"],
+            "kind": b.get("kind", "speech"),
+            "clean_text": (b.get("clean_text") or "")[:300],
+            "ocr_confidence": b.get("ocr_confidence"),
+        }
+        for i, b in enumerate(bubbles or [], start=1)
+    ]
+    return {**item, "status": "ok", "dialogue_count": len(rows), "dialogues": rows}
 
 
 def _status_items(ok_ids: list[int], failed: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -208,17 +284,34 @@ def extract_dialogues_task(
 
         log_dialogue(f"[3/4] Bắt đầu quét phát hiện bong bóng thoại & OCR trên {total_panels} khung tranh...")
 
-        def _progress(idx: int, total: int) -> None:
+        live_panels: list[dict[str, Any]] = []
+        run_panel_ids = [p["id"] for p in panels]
+        cancelled = False
+
+        def _panel_done(
+            idx: int, total: int, panel: dict, bubbles: list | None, error: str | None
+        ) -> None:
+            nonlocal cancelled
+            live_panels.append(_live_panel(panel, bubbles, error))
             data.update_task_progress(
                 task_id,
                 int(10 + (idx / total) * 75),
                 f"Đang nhận diện lời thoại Panel {idx}/{total}...",
                 status="processing",
+                result={
+                    "live": True,
+                    "run_panel_ids": run_panel_ids,
+                    "panels": list(live_panels),
+                },
             )
+            # Người dùng huỷ -> dừng luôn, không đọc tiếp các khung còn lại
+            if not data.is_task_active(task_id):
+                cancelled = True
 
         all_dialogues, ok_ids, failed_panels = _ocr_panels(
             panels,
-            on_progress=_progress,
+            on_panel_done=_panel_done,
+            should_stop=lambda: cancelled,
             ocr_service=ocr_service,
             data=data,
             project_id=project_id,
@@ -229,6 +322,10 @@ def extract_dialogues_task(
             detect_sfx=detect_sfx,
             glossary=glossary,
         )
+
+        if cancelled:
+            log_dialogue(f"[BỎ QUA] Task {task_id} đã bị huỷ, không lưu kết quả.")
+            return {"skipped": True}
 
         # Tất cả khung đều lỗi -> không đụng lời thoại cũ, báo lỗi cả task
         if not ok_ids:
@@ -296,8 +393,19 @@ def extract_dialogues_task(
         return {"error": err_msg}
 
 
-@celery_app.task(name="ai.extract_single_page_dialogues")
+def _closed_on_main(data: DataClient, task_id: str | None) -> bool:
+    """Task đồng bộ mà Main đã đóng (hết 60 s chờ, người dùng huỷ).
+
+    Worker tắt lúc Main gửi lệnh huỷ thì không nhận được lệnh đó: bật lại vẫn lấy task cũ trong
+    hàng đợi. Chạy tiếp sẽ ghi đè khung / lời thoại người dùng đã sửa sau đó."""
+    if not task_id:
+        return False
+    return data.get_task_status(task_id) in ("completed", "error", "failed", "cancelled")
+
+
+@celery_app.task(name="ai.extract_single_page_dialogues", bind=True)
 def extract_single_page_dialogues_task(
+    self,
     project_id: int,
     chapter_id: int,
     page_id: int,
@@ -312,6 +420,10 @@ def extract_single_page_dialogues_task(
     start_time = time.time()
     data = get_data_client()
     ocr_service = OCRService()
+
+    if _closed_on_main(data, self.request.id):
+        log_dialogue(f"[BỎ QUA] Main không còn chờ kết quả quét trang {page_id}.")
+        return {"skipped": True}
 
     log_dialogue(f"\n[QUÉT LẠI TRANG {page_id}] Chapter: {chapter_id} | Project: {project_id}")
     panels = data.get_chapter_panels(chapter_id)
@@ -332,11 +444,21 @@ def extract_single_page_dialogues_task(
         detect_sfx=detect_sfx,
         glossary=glossary,
     )
+    if _closed_on_main(data, self.request.id):
+        log_dialogue(f"[BỎ QUA] Main đã đóng tác vụ quét trang {page_id}, không lưu kết quả.")
+        return {"skipped": True}
     if page_panels and not ok_ids:
         data.report_panel_ocr_statuses(chapter_id, _status_items(ok_ids, failed))
         raise RuntimeError(f"Cả {len(page_panels)} khung của trang đều lỗi OCR: {failed[0]['error']}")
 
-    data.save_page_dialogues(chapter_id, page_id, page_dialogues)
+    if failed:
+        # Khung lỗi giữ nguyên lời thoại cũ (D065): chỉ thay thoại của từng khung đọc được
+        for pid in ok_ids:
+            data.save_panel_dialogues(
+                chapter_id, pid, [d for d in page_dialogues if d["chapter_panel_id"] == pid]
+            )
+    else:
+        data.save_page_dialogues(chapter_id, page_id, page_dialogues)
     data.report_panel_ocr_statuses(chapter_id, _status_items(ok_ids, failed))
     dur = time.time() - start_time
     log_dialogue(f"[QUÉT TRANG {page_id} HOÀN TẤT] Lưu {len(page_dialogues)} câu thoại trong {dur:.2f}s\n")
@@ -350,8 +472,9 @@ def extract_single_page_dialogues_task(
     }
 
 
-@celery_app.task(name="ai.extract_single_panel_dialogues")
+@celery_app.task(name="ai.extract_single_panel_dialogues", bind=True)
 def extract_single_panel_dialogues_task(
+    self,
     project_id: int,
     chapter_id: int,
     panel_id: int,
@@ -366,6 +489,10 @@ def extract_single_panel_dialogues_task(
     start_time = time.time()
     data = get_data_client()
     ocr_service = OCRService()
+
+    if _closed_on_main(data, self.request.id):
+        log_dialogue(f"[BỎ QUA] Main không còn chờ kết quả quét khung {panel_id}.")
+        return {"skipped": True}
 
     log_dialogue(f"\n[QUÉT LẠI KHUNG {panel_id}] Chapter: {chapter_id} | Project: {project_id}")
     panels = data.get_chapter_panels(chapter_id)
@@ -392,6 +519,9 @@ def extract_single_panel_dialogues_task(
         label=f"Khung {panel_id}",
         log=log_dialogue,
     )
+    if _closed_on_main(data, self.request.id):
+        log_dialogue(f"[BỎ QUA] Main đã đóng tác vụ quét khung {panel_id}, không lưu kết quả.")
+        return {"skipped": True}
     if error is not None:
         data.report_panel_ocr_statuses(
             chapter_id, [{"id": panel_id, "status": "error", "error": error}]
@@ -438,13 +568,14 @@ def ocr_box_task(
 
     panel = target_panels[0]
     img_bytes, _ = _load_panel_bytes(panel, data, chapter_id)
+    # Lỗi tải / đọc ảnh phải báo lỗi: trả rỗng thì người dùng tưởng vùng khoanh không có chữ
     if not img_bytes:
-        return {"text": "", "confidence": 0.0, "ocr_engine": "none"}
+        raise RuntimeError(f"Không tải được ảnh của khung {panel_id}")
 
     nparr = np.frombuffer(img_bytes, np.uint8)
     panel_img = cv2.imdecode(nparr, cv2.IMREAD_COLOR)
     if panel_img is None:
-        return {"text": "", "confidence": 0.0, "ocr_engine": "none"}
+        raise RuntimeError(f"Ảnh của khung {panel_id} bị hỏng, không đọc được")
 
     ph, pw = panel_img.shape[:2]
     cx = max(0, min(bbox_x, pw - 1))

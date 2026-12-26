@@ -54,6 +54,22 @@ class PipelineTask(Base):
         DateTime(timezone=True), nullable=True
     )
 
+    # Ai đóng task, vì sao (D083): BT-04 | worker | user | main
+    closed_by: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    close_code: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    closed_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # BT-04 thấy task kẹt / chờ lâu. Task đang chạy mà có giá trị = "có thể đang kẹt"
+    stuck_detected_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    progress_changed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    # Task này do BT-04 tự chạy lại từ task nào (mỗi task tối đa 1 lần)
+    retry_of: Mapped[int | None] = mapped_column(
+        BigInteger, ForeignKey("pipeline_tasks.id", ondelete="SET NULL"), nullable=True
+    )
+
     created_by: Mapped[int | None] = mapped_column(
         BigInteger, ForeignKey("users.id", ondelete="SET NULL"), nullable=True
     )
@@ -77,6 +93,7 @@ class PipelineTask(Base):
 
     __table_args__ = (
         Index("ix_pipeline_tasks_project_status", "project_id", "status"),
+        Index("uq_pipeline_tasks_retry_of", "retry_of", unique=True),
         Index("ix_pipeline_tasks_chapter_type", "chapter_id", "task_type"),
         Index(
             "ix_pipeline_tasks_active_heartbeat",
@@ -97,6 +114,7 @@ class PipelineTaskEvent(Base):
         BigInteger, ForeignKey("pipeline_tasks.id", ondelete="CASCADE"), nullable=False
     )
     # created | status | reassigned | late_report | cancelled | stale | dispatch_failed
+    # BT-04: closed | warning
     event: Mapped[str] = mapped_column(String(32), nullable=False)
     from_status: Mapped[str | None] = mapped_column(String(32), nullable=True)
     to_status: Mapped[str | None] = mapped_column(String(32), nullable=True)
@@ -105,7 +123,8 @@ class PipelineTaskEvent(Base):
     worker_name: Mapped[str | None] = mapped_column(String(128), nullable=True)
     source: Mapped[str] = mapped_column(
         String(16), nullable=False
-    )  # main | worker | user | sweeper
+    )  # main | worker | user | BT-04 (dòng cũ: sweeper)
+    detail: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )

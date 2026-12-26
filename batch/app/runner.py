@@ -1,19 +1,20 @@
-"""Process batch dọn dẹp — project riêng, chạy tách khỏi API Main (D074, D077).
+"""Process batch — project riêng, chạy tách khỏi API Main (D077, D080).
 
-    python -m app            # chạy liên tục, mỗi BATCH_TICK_SECONDS (mặc định 60 s) 1 lượt
-    python -m app --once     # chạy 1 lượt rồi thoát (cron / kiểm tra tay)
+    python -m app                          # chạy liên tục
+    python -m app --once                   # mọi việc tới giờ, 1 lượt rồi thoát
+    python -m app --run BT-02 [--dry-run]  # chạy tay 1 con; --dry-run chỉ liệt kê, không đổi gì
 
-Mỗi lượt chạy lần lượt các việc, việc này lỗi không chặn việc khác:
-  1. sweep_tasks    — đánh lỗi task kẹt / quá giờ / mất worker (D072), gửi lệnh dừng worker.
-  2. purge_trash    — xoá HẲN file / thư mục nằm trong `_trash` trên Drive quá TRASH_RETENTION_DAYS.
-  3. purge_deleted  — xoá hẳn khỏi DB chapter / dự án đã xoá mềm quá TRASH_RETENTION_DAYS.
-  4. scan_orphans   — dò vài dự án mỗi lượt: file trên Drive không DB nào trỏ tới, đủ cũ
-                      -> chuyển vào `_trash` (rồi việc 2 xoá hẳn sau TRASH_RETENTION_DAYS).
+| Mã    | Lịch (giờ Việt Nam) | Việc                                                          |
+|-------|---------------------|---------------------------------------------------------------|
+| BT-01 | 01:00               | đối chiếu file với Drive, tổng hợp dung lượng                 |
+| BT-02 | 02:00               | xoá vật lý dữ liệu đã xoá mềm quá TRASH_RETENTION_DAYS ngày   |
+| BT-03 | 03:00               | xoá nhật ký hoạt động quá hạn                                 |
+| BT-04 | mỗi phút            | bắt task kẹt                                                  |
 
-Batch tự đọc / ghi PostgreSQL + Google Drive bằng package dùng chung `crt_shared` (giống worker,
-D075), không cần code / model của Main. Chạy nhiều bản batch cùng lúc vẫn an toàn: chỉ bản giữ
-khoá "leader" (pg_try_advisory_lock trên 1 kết nối riêng) mới làm việc; bản kia chờ, tự lên thay
-khi bản leader dừng / mất kết nối. Log: <LOG_DIR>/batch-YYYY-MM-DD.log.
+Hai luồng: BT-04 chạy riêng, nên lượt xoá đêm kéo dài không làm ngừng việc bắt task kẹt.
+Chạy nhiều bản batch cùng lúc vẫn an toàn: chỉ bản giữ khoá "leader" mới làm việc; bản kia chờ,
+tự lên thay khi bản leader dừng / mất kết nối. Log: <LOG_DIR>/batch-YYYY-MM-DD.log; lịch sử chạy:
+bảng `batch_runs`.
 """
 
 from __future__ import annotations
@@ -24,49 +25,28 @@ import signal
 import threading
 import time
 from collections.abc import Callable
-from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from functools import cached_property
-from typing import Any
 
 from crt_shared.errors import StorageUnavailableError
 from crt_shared.file_storage import FileStorage
 from crt_shared.pipeline_store import Publisher
-from crt_shared.storage_cleanup import StorageCleanup
-from crt_shared.task_sweeper import TaskSweeper
 from crt_shared.worker_data import WorkerDataConfig, WorkerResources
 from sqlalchemy import Connection, text
 from sqlalchemy.orm import Session
 
-from app import __version__
+from app import __version__, queue
 from app.config import Settings, get_settings
+from app.history import RunHistory, latest_slot
+from app.jobs import bt01_storage_stats, bt02_purge, bt03_audit_cleanup, bt04_stuck_tasks
+from app.jobs.base import JobContext, JobInterrupted, JobResult
 from app.logging_setup import setup_logging
 
 logger = logging.getLogger("crt.batch")
 
 BATCH_LEADER_LOCK_KEY = 74_000_001
-HEARTBEAT_EVERY_TICKS = 60  # ghi 1 dòng "batch vẫn chạy" mỗi ~1 giờ khi không có việc
-
-
-@dataclass
-class TickReport:
-    started_at: datetime
-    results: dict[str, Any] = field(default_factory=dict)
-    errors: dict[str, str] = field(default_factory=dict)
-
-    @property
-    def did_work(self) -> bool:
-        return bool(self.errors) or any(_count(v) for v in self.results.values())
-
-
-def _count(value: Any) -> int:
-    if isinstance(value, int):
-        return value
-    if isinstance(value, (list, tuple, set)):
-        return len(value)
-    if isinstance(value, dict):
-        return sum(_count(v) for v in value.values())
-    return 0
+HEARTBEAT_EVERY_TICKS = 60  # ghi 1 dòng "batch vẫn chạy" mỗi ~1 giờ
+CODES = ("BT-01", "BT-02", "BT-03", "BT-04")
 
 
 def build_resources(settings: Settings) -> WorkerResources:
@@ -96,18 +76,21 @@ class BatchRunner:
         storage: FileStorage | None = None,
         leader_connect: Callable[[], Connection] | None = None,
         publisher: Publisher | None = None,
-        revoke: Callable[[str], None] | None = None,
+        revoke: Callable[[str], None] = queue.revoke_task,
+        send: Callable[..., None] = queue.send_task,
+        inspect: Callable = queue.snapshot,
     ) -> None:
         self.settings = settings or get_settings()
         self._session_factory = session_factory
         self._storage = storage
         self._leader_connect = leader_connect
         self._publisher = publisher
-        self._revoke = revoke
+        self._revoke, self._send, self._inspect = revoke, send, inspect
         self._leader_conn: Connection | None = None
-        self.orphan_cursor = 0
         self.ticks = 0
         self.stop_event = threading.Event()
+        self.leading = threading.Event()
+        self._bt04_errors: set[str] = set()  # lỗi của lượt BT-04 trước
 
     # Tạo lần đầu dùng: test truyền sẵn session / kho / publisher thì không đụng tới
     @cached_property
@@ -115,94 +98,161 @@ class BatchRunner:
         return build_resources(self.settings)
 
     @property
-    def session_factory(self) -> Callable[[], Session]:
+    def sessions(self) -> Callable[[], Session]:
         return self._session_factory or self.resources.sessions
 
     @property
     def storage(self) -> FileStorage:
         return self._storage or self.resources.storage
 
-    @property
-    def publisher(self) -> Publisher:
-        return self._publisher or self.resources.publisher
+    @cached_property
+    def history(self) -> RunHistory:
+        s = self.settings
+        return RunHistory(self.sessions, s.batch_max_attempts, s.batch_retry_minutes)
 
-    @property
-    def revoke(self) -> Callable[[str], None]:
-        if self._revoke is None:
-            from app.queue import revoke_task
+    @cached_property
+    def stuck_tasks(self) -> bt04_stuck_tasks.StuckTaskJob:
+        return bt04_stuck_tasks.StuckTaskJob(
+            self.settings.stuck_config(),
+            self.settings.tz,
+            publisher=self._publisher or self.resources.publisher,
+            revoke=self._revoke,
+            send=self._send,
+            inspect=self._inspect,
+        )
 
-            self._revoke = revoke_task
-        return self._revoke
+    def _context(
+        self, now: datetime, *, dry_run: bool = False, background: bool = False
+    ) -> JobContext:
+        def should_stop() -> bool:
+            return self.stop_event.is_set() or (background and not self.leading.is_set())
 
-    def cleanup(self, db: Session) -> StorageCleanup:
-        return StorageCleanup(db, self.storage, self.settings.cleanup_config())
+        return JobContext(self.sessions, now, dry_run=dry_run, should_stop=should_stop)
 
-    # ------------------------------------------------------------ các việc
+    # ------------------------------------------------------------ chạy 1 con
 
-    def job_sweep_tasks(self, db: Session, now: datetime) -> int:
-        swept = TaskSweeper(
-            db, self.settings.sweep_config(), publisher=self.publisher, revoke=self.revoke
-        ).sweep(now)
-        return len(swept)
+    def _execute(self, code: str, ctx: JobContext) -> JobResult:
+        if code == bt01_storage_stats.CODE:
+            day = ctx.now.astimezone(self.settings.tz).date()
+            return bt01_storage_stats.run(ctx, self.storage, day)
+        if code == bt02_purge.CODE:
+            return bt02_purge.run(ctx, self.storage, self.settings.trash_retention_days)
+        if code == bt03_audit_cleanup.CODE:
+            s = self.settings
+            return bt03_audit_cleanup.run(ctx, s.audit_short_retention_days, s.audit_retention_days)
+        return self.stuck_tasks.run(ctx)
 
-    def job_purge_trash(self, db: Session, now: datetime) -> list[str]:
-        return self.cleanup(db).purge_trash(now)
+    def _run_recorded(self, code: str, run_id: int, ctx: JobContext) -> str:
+        """Chạy + ghi kết quả vào batch_runs. Trả trạng thái."""
+        started = time.perf_counter()
+        try:
+            result = self._execute(code, ctx)
+            status, summary, error = result.status, result.summary, result.error
+        except JobInterrupted as exc:
+            status, summary, error = "failed", None, str(exc)
+        except Exception as exc:  # noqa: BLE001 - 1 con lỗi không làm dừng cả batch
+            status, summary, error = "failed", None, f"{type(exc).__name__}: {exc}"
+            logger.exception("%s lỗi", code)
+        # BT-04 chạy tay mà không lỗi: task đã đóng có dòng nhật ký riêng
+        audit = code != bt04_stuck_tasks.CODE or status != "success"
+        self.history.finish(run_id, status, datetime.now(UTC), summary, error, audit=audit)
+        logger.log(
+            logging.INFO if status == "success" else logging.WARNING,
+            "%s: %s sau %.1f s, kết quả=%s%s",
+            code,
+            status,
+            time.perf_counter() - started,
+            summary,
+            f" LỖI={error}" if error else "",
+        )
+        return status
 
-    def job_purge_deleted(self, db: Session, now: datetime) -> dict[str, list[int]]:
-        return self.cleanup(db).purge_deleted_records(now)
-
-    def job_scan_orphans(self, db: Session, now: datetime) -> list[str]:
-        result = self.cleanup(db).scan_orphans(self.orphan_cursor, now)
-        self.orphan_cursor = result.next_cursor
-        return result.trashed
-
-    def jobs(self) -> list[tuple[str, Callable[[Session, datetime], Any], bool]]:
-        """(tên, hàm, cần Google Drive)."""
-        return [
-            ("sweep_tasks", self.job_sweep_tasks, False),
-            ("purge_trash", self.job_purge_trash, True),
-            ("purge_deleted", self.job_purge_deleted, True),
-            ("scan_orphans", self.job_scan_orphans, True),
-        ]
-
-    # ------------------------------------------------------------ 1 lượt
-
-    def run_once(self, now: datetime | None = None) -> TickReport:
-        report = TickReport(started_at=now or datetime.now(UTC))
-        storage_ok = getattr(self.storage, "available", True)
-        for name, job, needs_storage in self.jobs():
-            if needs_storage and not storage_ok:
-                report.results[name] = "skipped: chưa cấu hình Google Drive"
-                continue
-            started = time.perf_counter()
+    def run_stuck_tasks(self, now: datetime | None = None) -> JobResult | None:
+        """1 lượt BT-04. None = process khác đang chạy."""
+        started = now or datetime.now(UTC)
+        with self.history.exclusive(bt04_stuck_tasks.CODE) as mine:
+            if not mine:
+                return None
+            crash: Exception | None = None
             try:
-                with self.session_factory() as db:
-                    report.results[name] = job(db, report.started_at)
-            except StorageUnavailableError as exc:
-                # Drive tạm lỗi / hết hạn đăng nhập: lỗi đã rõ, 1 dòng là đủ (không in traceback
-                # mỗi phút làm phình log). Lượt sau tự thử lại.
-                report.errors[name] = f"{type(exc).__name__}: {exc}"
-                logger.warning("Batch: việc %s bỏ qua lượt này, Google Drive lỗi: %s", name, exc)
-                continue
-            except Exception as exc:  # noqa: BLE001 - 1 việc lỗi không chặn các việc khác
-                report.errors[name] = f"{type(exc).__name__}: {exc}"
-                logger.exception("Batch: việc %s lỗi", name)
-                continue
-            ms = (time.perf_counter() - started) * 1000
-            count = _count(report.results[name])
-            level = logging.INFO if count else logging.DEBUG
-            logger.log(level, "Batch: %s xong trong %.0fms, kết quả=%s", name, ms, count)
-        self.ticks += 1
-        if report.did_work:
-            logger.info(
-                "Batch: lượt %d — %s%s",
-                self.ticks,
-                {k: _count(v) if not isinstance(v, str) else v for k, v in report.results.items()},
-                f" LỖI={report.errors}" if report.errors else "",
-            )
-        elif self.ticks % HEARTBEAT_EVERY_TICKS == 1:
-            logger.info("Batch: vẫn chạy (lượt %d), không có việc cần dọn", self.ticks)
-        return report
+                result = self.stuck_tasks.run(self._context(started))
+            except Exception as exc:  # noqa: BLE001 - ghi lại rồi ném tiếp cho _guarded
+                crash = exc
+                name = type(exc).__name__
+                result = JobResult(errors=[f"{name}: {exc}"], error_keys={name}, failed=True)
+            # Lỗi lặp lại mỗi phút: chỉ ghi lần đầu
+            new_error = bool(result.error_keys - self._bt04_errors)
+            if new_error or any(result.summary.values()):
+                try:
+                    self.history.record(
+                        bt04_stuck_tasks.CODE, started, datetime.now(UTC), result, audit=new_error
+                    )
+                except Exception as exc:  # noqa: BLE001
+                    if crash is None:
+                        raise
+                    logger.warning("BT-04: không ghi được lượt lỗi: %s", exc)  # DB đang mất
+                    raise crash from None
+            self._bt04_errors = result.error_keys
+            if crash is not None:
+                raise crash
+            return result
+
+    def run_due_daily(
+        self, now: datetime | None = None, *, background: bool = False
+    ) -> dict[str, str]:
+        """BT-01, BT-02 rồi BT-03 nếu tới giờ (kể cả chạy bù / thử lại). Trả {mã: trạng thái}."""
+        done: dict[str, str] = {}
+        for code, hour in (
+            (bt01_storage_stats.CODE, self.settings.bt01_hour),
+            (bt02_purge.CODE, self.settings.bt02_hour),
+            (bt03_audit_cleanup.CODE, self.settings.bt03_hour),
+        ):
+            at = now or datetime.now(UTC)
+            ctx = self._context(at, background=background)
+            if ctx.should_stop():
+                break
+            needs_drive = code != bt03_audit_cleanup.CODE
+            if needs_drive and not getattr(self.storage, "available", True):
+                continue  # chưa cấu hình Google Drive: chờ, không tốn lượt thử
+            slot = latest_slot(at, hour, self.settings.tz)
+            with self.history.exclusive(code) as mine:
+                if not mine:
+                    continue
+                self.history.close_interrupted(code, at)
+                run_id = self.history.claim(code, slot, at)
+                if run_id is not None:
+                    done[code] = self._run_recorded(code, run_id, ctx)
+        return done
+
+    def run_manual(self, code: str, *, dry_run: bool = False) -> int:
+        """Chạy tay 1 con. Trả mã thoát của lệnh."""
+        now = datetime.now(UTC)
+        with self.history.exclusive(code) as mine:
+            if not mine:
+                print(f"{code} đang được process khác chạy, thử lại sau.")
+                return 1
+            ctx = self._context(now, dry_run=dry_run)
+            if dry_run:
+                result = self._execute(code, ctx)
+                print(f"{code} (chạy thử, không đổi gì): {result.status} {result.summary}")
+                if result.error:
+                    print(result.error)
+                return 1 if result.errors else 0
+            self.history.close_interrupted(code, now)
+            status = self._run_recorded(code, self.history.start_manual(code, now), ctx)
+            print(f"{code}: {status}")
+            return 0 if status == "success" else 1
+
+    def _guarded(self, label: str, fn: Callable[[], object]) -> bool:
+        """Lỗi 1 việc không làm dừng luồng; lượt sau tự thử lại."""
+        try:
+            fn()
+            return True
+        except StorageUnavailableError as exc:
+            logger.warning("%s bỏ qua lượt này, Google Drive lỗi: %s", label, exc)
+        except Exception:  # noqa: BLE001
+            logger.exception("%s lỗi", label)
+        return False
 
     # ------------------------------------------------------------ leader (chỉ 1 bản chạy)
 
@@ -255,49 +305,92 @@ class BatchRunner:
 
     # ------------------------------------------------------------ chạy liên tục
 
+    @property
+    def _tick(self) -> int:
+        return max(5, self.settings.batch_tick_seconds)
+
+    def _storage_loop(self) -> None:
+        """Luồng 2: BT-01, BT-02, BT-03 theo lịch."""
+        while not self.stop_event.is_set():
+            if self.leading.is_set():
+                self._guarded("Batch đêm", lambda: self.run_due_daily(background=True))
+            self.stop_event.wait(self._tick)
+
     def run_forever(self) -> None:
-        tick = max(5, self.settings.batch_tick_seconds)
         waiting_logged = False
+        storage_thread = threading.Thread(target=self._storage_loop, name="batch-storage")
         try:
             while not self.stop_event.is_set():
                 started = time.monotonic()
                 if self.is_leader():
                     waiting_logged = False
-                    self.run_once()
-                elif not waiting_logged:
-                    logger.info("Batch: bản batch khác đang giữ khoá leader -> chờ")
-                    waiting_logged = True
-                self.stop_event.wait(max(1.0, tick - (time.monotonic() - started)))
+                    self.leading.set()
+                    if storage_thread.ident is None:
+                        storage_thread.start()
+                    self._guarded(bt04_stuck_tasks.CODE, self.run_stuck_tasks)
+                    self.ticks += 1
+                    if self.ticks % HEARTBEAT_EVERY_TICKS == 1:
+                        logger.info("Batch: vẫn chạy (lượt %d)", self.ticks)
+                else:
+                    self.leading.clear()
+                    if not waiting_logged:
+                        logger.info("Batch: bản batch khác đang giữ khoá leader -> chờ")
+                        waiting_logged = True
+                self.stop_event.wait(max(1.0, self._tick - (time.monotonic() - started)))
         finally:
+            self.stop_event.set()
+            if storage_thread.ident is not None:
+                storage_thread.join()  # làm nốt mục đang dở rồi mới nhả khoá
+            self.leading.clear()
             self.release_leader()
             logger.info("Batch dừng")
+
+    def run_once(self) -> bool:
+        """Mọi việc tới giờ, 1 lượt (cron / kiểm tra tay). True = không việc nào lỗi."""
+        ok = self._guarded(bt04_stuck_tasks.CODE, self.run_stuck_tasks)
+        daily: dict[str, str] = {}
+        ok &= self._guarded("Batch đêm", lambda: daily.update(self.run_due_daily()))
+        return ok and all(status == "success" for status in daily.values())
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m app")
     parser.add_argument("--once", action="store_true", help="Chạy 1 lượt rồi thoát")
+    parser.add_argument("--run", choices=CODES, metavar="MÃ", help="Chạy tay 1 con: BT-01, ...")
+    parser.add_argument("--dry-run", action="store_true", help="Với --run: chỉ xem, không đổi gì")
     args = parser.parse_args(argv)
+    if args.dry_run and not args.run:
+        parser.error("--dry-run phải đi cùng --run")
 
     settings = get_settings()
     setup_logging(
         settings.log_dir, level=settings.log_level, retention_days=settings.log_retention_days
     )
     runner = BatchRunner(settings)
+    if args.run or args.once:
+        try:
+            if args.run:
+                return runner.run_manual(args.run, dry_run=args.dry_run)
+            return 0 if runner.run_once() else 1
+        finally:
+            runner.resources.engine.dispose()
+
     logger.info(
-        "Batch khởi động: version=%s env=%s chu kỳ=%ss giữ _trash=%s ngày storage=%s",
+        "Batch khởi động: version=%s env=%s BT-01=%02d:00 BT-02=%02d:00 BT-03=%02d:00 (%s)"
+        " BT-04 mỗi %s s, giữ _trash=%s ngày, storage=%s",
         __version__,
         settings.environment,
+        settings.bt01_hour,
+        settings.bt02_hour,
+        settings.bt03_hour,
+        settings.batch_timezone,
         settings.batch_tick_seconds,
         settings.trash_retention_days,
         settings.storage_backend,
     )
-    if args.once:
-        report = runner.run_once()
-        runner.resources.engine.dispose()
-        return 1 if report.errors else 0
 
     def _stop(signum, _frame) -> None:
-        logger.info("Batch nhận tín hiệu %s -> dừng sau lượt hiện tại", signum)
+        logger.info("Batch nhận tín hiệu %s -> dừng sau mục đang làm", signum)
         runner.stop_event.set()
 
     signal.signal(signal.SIGINT, _stop)

@@ -19,6 +19,8 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+from app.core.config import get_settings
+
 LOG_FORMAT = (
     "%(asctime)s | %(levelname)-7s | pid=%(process)d | req=%(request_id)s | user=%(user)s"
     " | %(name)s | %(message)s"
@@ -127,6 +129,16 @@ def bind_user(user: Any) -> None:
         ctx["user"] = f"{getattr(user, 'id', '?')}({getattr(user, 'username', '?')})"
 
 
+def client_ip(request: Any) -> str:
+    """IP người gọi. X-Forwarded-For chỉ dùng khi TRUST_PROXY_HEADERS=true, và lấy phần tử CUỐI
+    (do proxy của mình thêm vào); các phần tử trước do người gọi tự khai."""
+    if get_settings().trust_proxy_headers:
+        forwarded = request.headers.get("x-forwarded-for", "").rsplit(",", 1)[-1].strip()
+        if forwarded:
+            return forwarded
+    return request.client.host if request.client else "-"
+
+
 def current_log_file() -> Path | None:
     for h in logging.getLogger().handlers:
         if isinstance(h, DailyFileHandler):
@@ -135,7 +147,8 @@ def current_log_file() -> Path | None:
 
 
 def _fmt(value: Any) -> str:
-    text = str(value)
+    # Người dùng gửi ký tự xuống dòng thì không tạo được dòng log giả
+    text = str(value).replace("\r", "\\r").replace("\n", "\\n")
     return f'"{text}"' if (" " in text or not text) else text
 
 

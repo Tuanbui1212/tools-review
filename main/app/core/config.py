@@ -30,8 +30,16 @@ class Settings(BaseSettings):
     google_drive_client_secret: str | None = None
     google_drive_refresh_token: str | None = None
     google_drive_root_folder_id: str | None = None
+    # Admin liên kết Google Drive trên Web (D079). Địa chỉ Google chuyển trình duyệt về sau khi
+    # đăng nhập: phải có trong "Authorized redirect URIs" của OAuth client trên Google Cloud.
+    google_oauth_redirect_uri: str = "http://localhost:8080/"
+    web_base_url: str = "http://localhost:3000"
 
     cors_origins: list[str] = ["http://localhost:3000", "http://localhost:3001"]
+
+    # Chỉ bật khi Main chạy sau ĐÚNG MỘT reverse proxy tự ghi X-Forwarded-For: khi đó IP trong log
+    # lấy từ header này. Tắt thì bỏ qua header, vì người gọi tự ghi IP giả vào được.
+    trust_proxy_headers: bool = False
 
     jwt_secret: str = DEV_JWT_SECRET
     internal_api_token: str = DEV_INTERNAL_API_TOKEN
@@ -40,35 +48,10 @@ class Settings(BaseSettings):
     login_max_failed: int = 5
     login_lock_minutes: int = 15
 
-    # Bộ dọn task kẹt (M04, D064, D072). Lượt dọn định kỳ chạy trong process batch riêng
-    # (thư mục batch/, D077) với cấu hình trong batch/.env; ở đây chỉ dùng cho lệnh tay
-    # `python -m app.cli sweep-tasks`. Mỗi lượt, đánh "error" + gửi lệnh dừng cho task:
-    # - processing mà worker không báo gì (heartbeat) quá task_stale_processing_minutes;
-    # - pending mà không worker nào nhận quá task_stale_pending_minutes;
-    # - chạy quá thời gian tối đa tính từ started_at (task_max_runtime_minutes, riêng từng loại
-    #   trong task_max_runtime_overrides) dù worker vẫn báo đều -> bị kẹt vòng lặp / quá chậm;
-    # - task đồng bộ (Main chờ tối đa 60 s) vẫn "processing" quá task_sync_stale_minutes
-    #   -> Main bị dừng giữa lúc chờ.
-    task_stale_processing_minutes: int = 10
-    task_stale_pending_minutes: int = 30
-    task_max_runtime_minutes: int = 120
-    task_max_runtime_overrides: dict[str, int] = {
-        "ai.extract_panels": 60,
-        "ai.extract_dialogues": 180,
-    }
-    task_sync_stale_minutes: int = 5
-
     # Dọn Drive / DB (D074). Batch (thư mục batch/) chạy định kỳ; Main dùng khi xoá / khôi phục:
     # - trash_retention_days: file / thư mục vào `_trash` trên Drive quá số ngày này thì bị xoá
-    #   HẲN; chapter / dự án đã xoá mềm quá số ngày này thì bị xoá hẳn khỏi DB (hết khôi phục);
-    # - orphan_min_age_hours: file trên Drive không DB nào trỏ tới, tạo đã quá số giờ này
-    #   -> bị coi là mồ côi, chuyển vào `_trash` (đủ lâu để không đụng file worker đang ghi dở);
-    # - orphan_scan_projects_per_tick: mỗi lượt chỉ dò vài dự án (giới hạn số lần gọi Drive).
+    #   HẲN; chapter / dự án đã xoá mềm quá số ngày này thì bị xoá hẳn khỏi DB (hết khôi phục).
     trash_retention_days: int = 7
-    trash_purge_batch_size: int = 200
-    deleted_purge_batch_size: int = 20
-    orphan_min_age_hours: int = 24
-    orphan_scan_projects_per_tick: int = 2
 
     # Hiệu năng: số luồng xử lý endpoint đồng bộ (mặc định của FastAPI/AnyIO là 40) và số
     # request tối đa được cùng lúc ngồi chờ worker trả kết quả (OCR vùng / quét lại 1 trang).

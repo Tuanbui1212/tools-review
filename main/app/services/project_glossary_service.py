@@ -2,6 +2,7 @@ from collections.abc import Sequence
 
 from sqlalchemy.orm import Session
 
+from app.core.audit import audit_changes, audit_note
 from app.core.errors import NotFoundError
 from app.models.project import Project
 from app.models.project_glossary import ProjectGlossary
@@ -39,13 +40,18 @@ class ProjectGlossaryService:
     def create_item(
         self, actor: User, project_id: int, data: ProjectGlossaryCreate
     ) -> ProjectGlossary:
+        audit_note(
+            target_name=data.term_source, term_target=data.term_target, category=data.category
+        )
         self._ensure_project_edit_access(actor, project_id)
-        return self.glossary_repo.create(
+        item = self.glossary_repo.create(
             project_id=project_id,
             term_source=data.term_source,
             term_target=data.term_target,
             category=data.category,
         )
+        audit_note(target_id=item.id)
+        return item
 
     def update_item(
         self,
@@ -59,6 +65,11 @@ class ProjectGlossaryService:
         if not item or item.project_id != project_id:
             raise NotFoundError("glossary_not_found", "Không tìm thấy mục từ điển")
 
+        after = data.model_dump(exclude_none=True)
+        audit_note(
+            target_name=item.term_source,
+            changes=audit_changes({k: getattr(item, k) for k in after}, after),
+        )
         return self.glossary_repo.update(
             glossary=item,
             term_source=data.term_source,
@@ -71,10 +82,14 @@ class ProjectGlossaryService:
         item = self.glossary_repo.get_by_id(glossary_id)
         if not item or item.project_id != project_id:
             raise NotFoundError("glossary_not_found", "Không tìm thấy mục từ điển")
+        audit_note(target_name=item.term_source, term_target=item.term_target)
         self.glossary_repo.delete(item)
 
     def get_glossary_for_worker(self, project_id: int) -> list[dict]:
         """API nội bộ cho Worker AI lấy danh sách từ điển."""
+        project = self.project_repo.get(project_id)
+        if project is None or project.deleted_at is not None:
+            raise NotFoundError("project_not_found", "Dự án không tồn tại hoặc đã bị xoá")
         items = self.glossary_repo.list_by_project(project_id)
         return [
             {

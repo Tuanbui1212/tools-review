@@ -62,4 +62,4 @@ def verify_media_signature(
     if exp_int < (time.time() if now is None else now):
         return None
     expected = _signature(path, version or "", exp_int, user_id)
-    return user_id if hmac.compare_digest(expected, sig) else None
+    return user_id if hmac.compare_digest(expected.encode(), sig.encode()) else None

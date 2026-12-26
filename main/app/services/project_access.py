@@ -3,11 +3,12 @@
 Mọi nơi đều đi qua ProjectPolicy (M02) để luật phân quyền chỉ có một chỗ:
 - Không được xem  -> 404 (không lộ sự tồn tại của dự án, M02 mục 2.3).
 - Xem được nhưng không được sửa -> 403.
-- Dự án đã lưu trữ (xoá mềm): chỉ xem được, mọi thao tác sửa -> 409 `project_archived` (D061).
+- Dự án đã xoá mềm: chỉ xem được, mọi thao tác sửa -> 409 `project_archived` (D061).
 """
 
 from sqlalchemy.orm import Session
 
+from app.core.audit import audit_note
 from app.core.errors import ConflictError, ForbiddenError, NotFoundError
 from app.models.chapter import Chapter
 from app.models.pipeline_task import PipelineTask
@@ -23,6 +24,10 @@ from app.services.project_policy import ProjectPolicy
 TASK_LABELS = {
     "ai.extract_panels": "cắt khung tranh",
     "ai.extract_dialogues": "nhận diện lời thoại",
+    "ai.extract_single_page": "cắt khung một trang",
+    "ai.extract_single_page_dialogues": "nhận diện lời thoại một trang",
+    "ai.extract_single_panel_dialogues": "nhận diện lời thoại một khung",
+    "ai.ocr_box": "đọc chữ một vùng",
 }
 
 
@@ -34,10 +39,11 @@ class ProjectAccess:
         self.chapters = ChapterRepository(db)
 
     def project_for_view(self, actor: User, project_id: int) -> Project:
-        """Dự án xem được (kể cả đã lưu trữ)."""
+        """Dự án xem được (kể cả đã xoá)."""
         project = self.projects.get(project_id)
         if project is None:
             raise NotFoundError("project_not_found", "Không tìm thấy dự án")
+        audit_note(project=project)
         membership = self.members.get_membership(project.id, actor.id)
         if not ProjectPolicy.can_view(actor, project, membership):
             raise NotFoundError("project_not_found", "Không tìm thấy dự án")
@@ -46,7 +52,7 @@ class ProjectAccess:
     def project_for_edit(
         self, actor: User, project_id: int, *, allow_archived: bool = False
     ) -> Project:
-        """allow_archived=True: thao tác vẫn được làm trên dự án đã lưu trữ (vd. huỷ task)."""
+        """allow_archived=True: thao tác vẫn được làm trên dự án đã xoá (vd. huỷ task)."""
         project = self.project_for_view(actor, project_id)
         self._check_edit(
             actor, project, "Bạn không có quyền chỉnh sửa dự án này", allow_archived=allow_archived
@@ -55,6 +61,7 @@ class ProjectAccess:
 
     def chapter_for_view(self, actor: User, chapter_id: int) -> tuple[Chapter, Project]:
         chapter = self.chapters.get(chapter_id)
+        audit_note(chapter=chapter)
         if chapter is None or chapter.deleted_at is not None:
             raise NotFoundError("chapter_not_found", "Không tìm thấy chapter")
         try:
@@ -92,7 +99,7 @@ class ProjectAccess:
         if project.deleted_at is not None:
             raise ConflictError(
                 "project_archived",
-                "Dự án đã được lưu trữ. Hãy khôi phục dự án trước khi chỉnh sửa.",
+                "Dự án đã bị xoá. Hãy khôi phục dự án trước khi chỉnh sửa.",
             )
 
 
@@ -103,7 +110,9 @@ def lock_idle_chapter(db: Session, chapter: Chapter) -> None:
     nên 2 request cùng lúc (bấm 2 lần) không thể cùng vượt qua kiểm tra.
     Chapter đang bận -> 409 `chapter_busy`.
     """
-    ChapterRepository(db).lock(chapter.id)
+    locked = ChapterRepository(db).lock(chapter.id)
+    if locked is None or locked.deleted_at is not None:
+        raise NotFoundError("chapter_not_found", "Không tìm thấy chapter")
     active = PipelineTaskRepository(db).get_active_for_chapter(chapter.id)
     if active is not None:
         raise_chapter_busy(active)

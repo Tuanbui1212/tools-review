@@ -3,6 +3,8 @@ from typing import Any
 import cv2
 import numpy as np
 
+JPEG_MAX_SIDE = 65500
+
 
 class PanelExtractorService:
     """Service thuật toán nhận diện và bóc tách khung tranh (Panel Extraction).
@@ -41,9 +43,12 @@ class PanelExtractorService:
             # Cắt ảnh panel
             cropped_img = img[by : by + bh, bx : bx + bw]
 
-            # Encode thành JPEG
-            success, encoded_jpg = cv2.imencode(".jpg", cropped_img, [cv2.IMWRITE_JPEG_QUALITY, 95])
-            cropped_bytes = encoded_jpg.tobytes() if success else b""
+            # JPEG tối đa 65500 px mỗi cạnh: khung webtoon dài hơn thì lưu PNG
+            ext = ".jpg" if max(bw, bh) <= JPEG_MAX_SIDE else ".png"
+            params = [cv2.IMWRITE_JPEG_QUALITY, 95] if ext == ".jpg" else []
+            success, encoded = cv2.imencode(ext, cropped_img, params)
+            if not success:
+                raise ValueError(f"Không mã hoá được ảnh khung {idx} ({bw}x{bh})")
 
             panels_result.append(
                 {
@@ -53,7 +58,8 @@ class PanelExtractorService:
                     "bbox_width": int(bw),
                     "bbox_height": int(bh),
                     "is_full_page": is_full,
-                    "image_bytes": cropped_bytes,
+                    "image_bytes": encoded.tobytes(),
+                    "image_ext": ext,
                 }
             )
 

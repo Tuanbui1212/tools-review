@@ -37,6 +37,7 @@ Mỗi lần chỉ làm **một module**. Module hiện tại xong và được c
 | **11** | Xuất bản & Kiểm định Video | Render FFmpeg (S10-S11), Kiểm định lỗi đen/lệch tiếng, Gate C | ⏳ |
 | **12** | Gộp các Tập thành Video dài | Nối nhiều chapter thành video tổng hợp, Thêm Intro, Outro, Watermark | ⏳ |
 | **13** | Bảng Theo dõi & Thống kê | Bảng tiến độ tổng thể, Báo cáo chi phí API token, Quản lý preset | ⏳ |
+| **14** | Nhật ký hoạt động | Bảng ghi ai làm gì (người dùng, worker, batch), chỉ admin xem | 🧪 nghiệm thu |
 
 Trạng thái: ⏳ chưa bắt đầu · 📝 đang đặc tả · 🔨 đang code · 🧪 nghiệm thu · ✅ đã xong
 

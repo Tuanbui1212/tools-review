@@ -16,6 +16,7 @@ from __future__ import annotations
 import logging
 import re
 import threading
+import time
 import uuid
 from collections import OrderedDict
 from collections.abc import Callable
@@ -23,12 +24,14 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Protocol, TypeVar
 
+from crt_shared.drive_credentials import CredentialLoader, DriveCredential
 from crt_shared.errors import FileMissingError, StorageUnavailableError
 
 logger = logging.getLogger(__name__)
 
 PANEL_FOLDER_NAME = "panels"
 TRASH_FOLDER_NAME = "_trash"
+CREDENTIAL_CHECK_SECONDS = 30  # khoá liên kết trên Web có hiệu lực ở mọi process sau tối đa 30 s
 PROP_TRASHED_AT = "crt_trashed_at"
 PROP_ORIGIN = "crt_origin"
 PROP_REASON = "crt_reason"
@@ -40,7 +43,7 @@ T = TypeVar("T")
 
 @dataclass(frozen=True)
 class StoredItem:
-    """1 file / thư mục trên storage (dùng cho batch dọn rác và dò file mồ côi)."""
+    """1 file / thư mục trên storage (dùng cho batch)."""
 
     ref: str
     name: str
@@ -48,6 +51,12 @@ class StoredItem:
     created_at: datetime | None
     trashed_at: datetime | None = None
     reason: str | None = None
+    # Thông số file (BT-01); thư mục / Drive chưa phân tích xong -> None
+    size: int | None = None
+    mime_type: str | None = None
+    width: int | None = None
+    height: int | None = None
+    duration_ms: int | None = None
 
 
 class FileStorage(Protocol):
@@ -67,6 +76,7 @@ class FileStorage(Protocol):
     def list_folder(self, folder_ref: str) -> list[StoredItem]: ...
     def project_folder(self, project_id: int) -> str | None: ...
     def list_project_folders(self) -> list[tuple[int, StoredItem]]: ...
+    def quota(self) -> tuple[int | None, int | None]: ...
 
 
 def sniff_mime(content: bytes) -> str:
@@ -75,6 +85,10 @@ def sniff_mime(content: bytes) -> str:
     if content[:4] == b"RIFF" and content[8:12] == b"WEBP":
         return "image/webp"
     return "image/jpeg"
+
+
+def _int(value: object) -> int | None:
+    return int(value) if value is not None else None  # type: ignore[call-overload]
 
 
 def _now() -> datetime:
@@ -159,28 +173,59 @@ def _is_missing(exc: BaseException) -> bool:
 class GoogleDriveStorage(_PrefixedStorage):
     prefix = "gdrive:"
 
-    def __init__(self, cache_bytes: int, client_factory: Callable[[], object]) -> None:
+    def __init__(
+        self,
+        cache_bytes: int,
+        client_factory: Callable[[], object],
+        credentials_changed: Callable[[], bool] | None = None,
+    ) -> None:
         self._client_obj = None
         self._client_factory = client_factory
+        # Admin liên kết lại Google trên Web (D079): định kỳ hỏi, khoá đổi thì tạo client mới
+        self._credentials_changed = credentials_changed
+        self._next_credential_check = 0.0
         self._client_lock = threading.Lock()
         self._folder_lock = threading.Lock()
         self._panel_folders: dict[str, str] = {}
         self._trash_id: str | None = None
         self.cache = ByteLRU(cache_bytes)
 
+    def reload_credentials(self) -> None:
+        """Kiểm tra khoá mới ngay ở lần gọi sau (không đợi hết CREDENTIAL_CHECK_SECONDS)."""
+        self._next_credential_check = 0.0
+
+    def _drop_client_if_credentials_changed(self) -> None:
+        if self._credentials_changed is None or time.monotonic() < self._next_credential_check:
+            return
+        with self._client_lock:
+            if time.monotonic() < self._next_credential_check:
+                return
+            changed = self._credentials_changed()
+            if changed and self._client_obj is not None:
+                logger.info("Khoá Google Drive đã đổi -> kết nối lại bằng khoá mới")
+                self._client_obj = None
+                self._trash_id = None
+                self._panel_folders = {}
+            self._next_credential_check = time.monotonic() + CREDENTIAL_CHECK_SECONDS
+
     def _client(self):
         """Tạo client lần đầu dùng (lỗi mạng lúc khởi tạo thì lần sau thử lại)."""
-        if self._client_obj is None:
+        self._drop_client_if_credentials_changed()
+        client = self._client_obj  # giữ bản riêng: luồng khác có thể vừa thay client
+        if client is None:
             with self._client_lock:
                 if self._client_obj is None:
                     try:
                         self._client_obj = self._client_factory()
+                    except StorageUnavailableError:
+                        raise
                     except Exception as exc:
                         logger.error("Không khởi tạo được Google Drive client: %s", exc)
                         raise StorageUnavailableError(
                             "storage_unavailable", "Không kết nối được Google Drive"
                         ) from exc
-        return self._client_obj
+                client = self._client_obj
+        return client
 
     def _call(self, what: str, fn: Callable[[], T]) -> T:
         """Gọi Drive; lỗi mạng / quota -> 503 storage_unavailable (thông báo rõ cho người dùng)."""
@@ -207,6 +252,7 @@ class GoogleDriveStorage(_PrefixedStorage):
 
     def _to_item(self, raw: dict) -> StoredItem:
         props = raw.get("appProperties") or {}
+        media = raw.get("videoMediaMetadata") or raw.get("imageMediaMetadata") or {}
         return StoredItem(
             ref=f"{self.prefix}{raw['id']}",
             name=raw.get("name", ""),
@@ -214,7 +260,18 @@ class GoogleDriveStorage(_PrefixedStorage):
             created_at=_parse_time(raw.get("createdTime")),
             trashed_at=_parse_time(props.get(PROP_TRASHED_AT)),
             reason=props.get(PROP_REASON),
+            size=_int(raw.get("size")),
+            mime_type=raw.get("mimeType"),
+            width=_int(media.get("width")),
+            height=_int(media.get("height")),
+            duration_ms=_int(media.get("durationMillis")),
         )
+
+    def quota(self) -> tuple[int | None, int | None]:
+        """(đã dùng, giới hạn) byte của cả tài khoản Google. Không giới hạn -> None."""
+        client = self._client()
+        info = self._call("đọc dung lượng", client.about).get("storageQuota") or {}
+        return _int(info.get("usage")), _int(info.get("limit"))
 
     def trash_folder_id(self) -> str:
         with self._folder_lock:
@@ -476,7 +533,13 @@ class MemoryStorage(_PrefixedStorage):
             node.created_at,
             _parse_time(node.props.get(PROP_TRASHED_AT)),
             node.props.get(PROP_REASON),
+            size=None if node.is_folder else len(self.files.get(ref, b"")),
+            mime_type=None if node.is_folder else sniff_mime(self.files.get(ref, b"")),
         )
+
+    def quota(self) -> tuple[int | None, int | None]:
+        with self._lock:
+            return sum(len(c) for c in self.files.values()), None
 
     # ---- FileStorage
     def chapter_folder(self, project_id: int, chapter_number: int, current: str | None) -> str:
@@ -618,6 +681,9 @@ class UnconfiguredStorage(_PrefixedStorage):
     def list_project_folders(self) -> list[tuple[int, StoredItem]]:
         self._fail()
 
+    def quota(self) -> tuple[int | None, int | None]:
+        self._fail()
+
 
 def build_storage(
     *,
@@ -628,8 +694,12 @@ def build_storage(
     refresh_token: str | None = None,
     root_folder_id: str | None = None,
     cache_mb: int = 256,
+    credential_loader: CredentialLoader | None = None,
 ) -> FileStorage:
-    """Tạo kho ảnh theo cấu hình (Main, worker, batch dùng chung). Không bao giờ dùng đĩa."""
+    """Tạo kho ảnh theo cấu hình (Main, worker, batch dùng chung). Không bao giờ dùng đĩa.
+
+    credential_loader: đọc khoá admin đã liên kết trên Web (D079); có thì dùng thay cho
+    refresh_token / root_folder_id trong `.env`."""
     backend = (backend or "").lower()
     if backend == "memory":
         if environment == "production":
@@ -638,18 +708,42 @@ def build_storage(
     if backend != "google_drive":
         logger.error("STORAGE_BACKEND=%s không còn hỗ trợ: chỉ lưu file trên Google Drive", backend)
         return UnconfiguredStorage(f"STORAGE_BACKEND={backend} không còn hỗ trợ")
-    if not (client_id and client_secret and refresh_token):
+    if not (client_id and client_secret and (refresh_token or credential_loader)):
         logger.error("Thiếu GOOGLE_DRIVE_CLIENT_ID / CLIENT_SECRET / REFRESH_TOKEN")
         return UnconfiguredStorage("thiếu GOOGLE_DRIVE_CLIENT_ID / SECRET / REFRESH_TOKEN")
+
+    env_credential = DriveCredential(refresh_token, root_folder_id) if refresh_token else None
+    current = env_credential
+
+    def _changed() -> bool:
+        nonlocal current
+        if credential_loader is None:
+            return False
+        try:
+            loaded = credential_loader() or env_credential
+        except Exception as exc:  # noqa: BLE001 - DB tạm lỗi: dùng tiếp khoá đang có
+            logger.warning("Không đọc được khoá Google Drive trong DB: %s", exc)
+            return False
+        changed, current = loaded != current, loaded
+        return changed
 
     def _client():
         from crt_shared.google_drive import GoogleDriveClient
 
+        if current is None:
+            raise StorageUnavailableError(
+                "storage_not_configured",
+                "Chưa liên kết Google Drive. Admin vào mục Kho lưu trữ để liên kết",
+            )
         return GoogleDriveClient(
             client_id=client_id,
             client_secret=client_secret,
-            refresh_token=refresh_token,
-            root_folder_id=root_folder_id,
+            refresh_token=current.refresh_token,
+            root_folder_id=current.root_folder_id,
         )
 
-    return GoogleDriveStorage(cache_bytes=cache_mb * 1024 * 1024, client_factory=_client)
+    return GoogleDriveStorage(
+        cache_bytes=cache_mb * 1024 * 1024,
+        client_factory=_client,
+        credentials_changed=_changed if credential_loader else None,
+    )

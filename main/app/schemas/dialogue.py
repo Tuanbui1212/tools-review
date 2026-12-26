@@ -1,15 +1,40 @@
+import math
 from datetime import datetime
+from typing import Annotated
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field
+
+from app.schemas.chapter import MAX_INT, NO_NUL
+
+# Giới hạn theo cột trong DB: INTEGER, VARCHAR(64), chuỗi không có ký tự NUL
+Order = Annotated[int, Field(ge=1, le=MAX_INT)]
+Offset = Annotated[int, Field(ge=0, le=MAX_INT)]
+Length = Annotated[int, Field(gt=0, le=MAX_INT)]
+Point = Annotated[
+    list[Annotated[int, Field(ge=-MAX_INT, le=MAX_INT)]], Field(min_length=2, max_length=2)
+]
+Text = Annotated[str, Field(pattern=NO_NUL)]
+EngineName = Annotated[str, Field(max_length=64, pattern=NO_NUL)]
+Option = Annotated[str, Field(max_length=16, pattern=NO_NUL)]
+
+
+def _confidence_0_1(value: float | None) -> float:
+    if value is None or math.isnan(value):
+        return 0.0
+    return min(1.0, max(0.0, value))
+
+
+# Khi trả ra: đưa về 0..1, để dòng cũ sai không chặn cả danh sách và Web gửi lại vẫn lưu được
+ConfidenceOut = Annotated[float, BeforeValidator(_confidence_0_1)]
 
 
 class PanelDialogueBase(BaseModel):
-    dialogue_order: int = Field(default=1, ge=1, description="Thứ tự đọc trong panel")
-    bbox_x: int = Field(ge=0, description="Toạ độ X góc trên bên trái")
-    bbox_y: int = Field(ge=0, description="Toạ độ Y góc trên bên trái")
-    bbox_width: int = Field(gt=0, description="Chiều rộng khung thoại")
-    bbox_height: int = Field(gt=0, description="Chiều cao khung thoại")
-    polygon_points: list[list[int]] | None = Field(
+    dialogue_order: Order = Field(default=1, description="Thứ tự đọc trong panel")
+    bbox_x: Offset = Field(description="Toạ độ X góc trên bên trái")
+    bbox_y: Offset = Field(description="Toạ độ Y góc trên bên trái")
+    bbox_width: Length = Field(description="Chiều rộng khung thoại")
+    bbox_height: Length = Field(description="Chiều cao khung thoại")
+    polygon_points: list[Point] | None = Field(
         default=None, description="Danh sách toạ độ đa giác nếu khung méo"
     )
     kind: str = Field(
@@ -17,10 +42,12 @@ class PanelDialogueBase(BaseModel):
         pattern="^(speech|thought|narration|sfx)$",
         description="Loại thoại: speech, thought, narration, sfx",
     )
-    source_text: str = Field(default="", description="Văn bản nhận diện gốc từ OCR")
-    clean_text: str = Field(default="", description="Văn bản sau khi chuẩn hoá và sửa tay")
-    ocr_confidence: float = Field(default=1.0, ge=0.0, le=1.0, description="Độ tin cậy OCR")
-    ocr_engine: str = Field(default="ai", description="Tên engine OCR đã dùng")
+    source_text: Text = Field(default="", description="Văn bản nhận diện gốc từ OCR")
+    clean_text: Text = Field(default="", description="Văn bản sau khi chuẩn hoá và sửa tay")
+    ocr_confidence: float = Field(
+        default=1.0, ge=0.0, le=1.0, allow_inf_nan=False, description="Độ tin cậy OCR"
+    )
+    ocr_engine: EngineName = Field(default="ai", description="Tên engine OCR đã dùng")
 
 
 class PanelDialogueCreate(PanelDialogueBase):
@@ -28,30 +55,34 @@ class PanelDialogueCreate(PanelDialogueBase):
     chapter_panel_id: int
 
 
-class PanelDialogueRead(PanelDialogueBase):
+class PanelDialogueRead(BaseModel):
+    """Không kiểm tra lại giới hạn: 1 dòng cũ sai không được làm lỗi cả danh sách."""
+
     model_config = ConfigDict(from_attributes=True)
 
     id: int
     chapter_id: int
     chapter_page_id: int
     chapter_panel_id: int
+    dialogue_order: int
+    bbox_x: int
+    bbox_y: int
+    bbox_width: int
+    bbox_height: int
+    polygon_points: list[list[int]] | None = None
+    kind: str
+    source_text: str
+    clean_text: str
+    ocr_confidence: ConfidenceOut
+    ocr_engine: str
     created_at: datetime
     updated_at: datetime
 
 
-class PanelDialogueItem(BaseModel):
+class PanelDialogueItem(PanelDialogueBase):
     id: int | None = None
-    dialogue_order: int = Field(default=1, ge=1)
-    bbox_x: int = Field(ge=0)
-    bbox_y: int = Field(ge=0)
-    bbox_width: int = Field(gt=0)
-    bbox_height: int = Field(gt=0)
-    polygon_points: list[list[int]] | None = None
-    kind: str = Field(default="speech", pattern="^(speech|thought|narration|sfx)$")
-    clean_text: str = ""
-    source_text: str | None = None
-    ocr_confidence: float = 1.0
-    ocr_engine: str = "manual"
+    source_text: Text | None = None
+    ocr_engine: EngineName = "manual"
 
 
 class PanelDialoguesUpdate(BaseModel):
@@ -59,9 +90,9 @@ class PanelDialoguesUpdate(BaseModel):
 
 
 class DialogueExtractRequest(BaseModel):
-    source_lang: str | None = Field(default=None, description="Ngôn ngữ nguồn (ja, vi, en, ...)")
-    reading_direction: str | None = Field(default=None, description="rtl | ltr")
-    ocr_engine: str = Field(
+    source_lang: Option | None = Field(default=None, description="Ngôn ngữ nguồn (ja, vi, en, ...)")
+    reading_direction: Option | None = Field(default=None, description="rtl | ltr")
+    ocr_engine: EngineName = Field(
         default="auto",
         description="auto (VietOCR cho vi/en, Tesseract cho ngôn ngữ khác) | vietocr | tesseract",
     )
@@ -73,20 +104,9 @@ class DialogueExtractRequest(BaseModel):
     )
 
 
-class BatchDialogueItem(BaseModel):
+class BatchDialogueItem(PanelDialogueBase):
     chapter_panel_id: int
     chapter_page_id: int
-    dialogue_order: int = 1
-    bbox_x: int
-    bbox_y: int
-    bbox_width: int
-    bbox_height: int
-    polygon_points: list[list[int]] | None = None
-    kind: str = "speech"
-    source_text: str = ""
-    clean_text: str = ""
-    ocr_confidence: float = 1.0
-    ocr_engine: str = "ai"
 
 
 class BatchDialoguesCreate(BaseModel):
@@ -94,11 +114,11 @@ class BatchDialoguesCreate(BaseModel):
 
 
 class OCRBoxRequest(BaseModel):
-    bbox_x: int = Field(ge=0, description="Toạ độ X góc trên bên trái")
-    bbox_y: int = Field(ge=0, description="Toạ độ Y góc trên bên trái")
-    bbox_width: int = Field(gt=0, description="Chiều rộng khung thoại")
-    bbox_height: int = Field(gt=0, description="Chiều cao khung thoại")
-    ocr_engine: str = Field(
+    bbox_x: Offset = Field(description="Toạ độ X góc trên bên trái")
+    bbox_y: Offset = Field(description="Toạ độ Y góc trên bên trái")
+    bbox_width: Length = Field(description="Chiều rộng khung thoại")
+    bbox_height: Length = Field(description="Chiều cao khung thoại")
+    ocr_engine: EngineName = Field(
         default="auto",
         description="auto (VietOCR cho vi/en, Tesseract cho ngôn ngữ khác) | vietocr | tesseract",
     )
@@ -107,5 +127,5 @@ class OCRBoxRequest(BaseModel):
 
 class OCRBoxResponse(BaseModel):
     text: str = Field(default="", description="Nội dung văn bản nhận diện được")
-    confidence: float = Field(default=1.0, description="Độ tin cậy OCR")
+    confidence: ConfidenceOut = Field(default=1.0, description="Độ tin cậy OCR")
     ocr_engine: str = Field(default="auto", description="Tên engine OCR đã dùng")

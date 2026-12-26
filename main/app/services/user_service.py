@@ -4,6 +4,7 @@ from datetime import UTC, datetime
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.core.audit import audit_changes, audit_note
 from app.core.errors import BadRequestError, ConflictError, ForbiddenError, NotFoundError
 from app.core.security import hash_password
 from app.models.user import User
@@ -22,11 +23,14 @@ class UserService:
         self.tokens = tokens
 
     def create_user(self, actor: User, data: UserCreate) -> User:
+        audit_note(target_name=data.username, email=data.email, system_role=data.system_role)
         if data.system_role not in UserPolicy.creatable_roles(actor):
             raise ForbiddenError(
                 "forbidden_role", f"Không có quyền tạo tài khoản {data.system_role}"
             )
-        return self._create(data, created_by=actor.id)
+        user = self._create(data, created_by=actor.id)
+        audit_note(target_id=user.id)
+        return user
 
     def bootstrap_admin(self, data: UserCreate) -> User:
         """Tạo admin đầu tiên từ CLI, không cần người thao tác."""
@@ -60,6 +64,7 @@ class UserService:
         elif not UserPolicy.can_manage(actor, target):
             raise ForbiddenError("forbidden", "Không có quyền sửa user này")
 
+        audit_note(changes=audit_changes({k: getattr(target, k) for k in changes}, changes))
         if "email" in changes and changes["email"] != target.email:
             self._ensure_unique(email=changes["email"])
         for field, value in changes.items():
@@ -72,6 +77,9 @@ class UserService:
         if target.id == actor.id:
             raise BadRequestError("cannot_lock_self", "Không thể tự khoá tài khoản của mình")
         self._ensure_manageable(actor, target)
+        if target.system_role == "admin":
+            self.users.lock_admins()
+        self.users.lock(target.id)
         if target.system_role == "admin" and self.users.count_active_admins(target.id) == 0:
             raise BadRequestError("last_admin", "Không thể khoá admin cuối cùng")
 
@@ -83,6 +91,7 @@ class UserService:
     def unlock_user(self, actor: User, user_id: int) -> User:
         target = self._get_visible(actor, user_id)
         self._ensure_manageable(actor, target)
+        self.users.lock(target.id)
         target.status = "active"
         target.failed_login_count = 0
         target.login_locked_until = None
@@ -96,6 +105,7 @@ class UserService:
                 "use_change_password", "Đổi mật khẩu của chính mình qua /auth/change-password"
             )
         self._ensure_manageable(actor, target)
+        self.users.lock(target.id)
         target.password_hash = hash_password(new_password)
         target.failed_login_count = 0
         target.login_locked_until = None
@@ -114,13 +124,15 @@ class UserService:
             failed_login_count=0,
             created_by=created_by,
         )
-        self.users.add(user)
+        self.db.add(user)  # không flush ở đây: trùng khi tạo cùng lúc phải do _commit bắt (409)
         self._commit()
         return user
 
     def _get_visible(self, actor: User, user_id: int) -> User:
         # Không thấy thì báo 404 như không tồn tại, để không lộ việc user có hay không.
         target = self.users.get(user_id)
+        if target is not None:
+            audit_note(target_id=target.id, target_name=target.username)
         if target is None or not UserPolicy.can_view(actor, target):
             raise NotFoundError("user_not_found", "Không tìm thấy user")
         return target

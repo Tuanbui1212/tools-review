@@ -16,6 +16,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     tesseract-ocr \
     tesseract-ocr-vie \
     tesseract-ocr-jpn \
+    tesseract-ocr-kor \
+    tesseract-ocr-chi-sim \
     tesseract-ocr-eng \
     && rm -rf /var/lib/apt/lists/*
 

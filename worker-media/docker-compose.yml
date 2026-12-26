@@ -17,7 +17,7 @@ services:
     env_file:
       - path: .env
         required: false
-    command: uvicorn app.main:app --host 0.0.0.0 --port 8103 --reload
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8104 --reload
     environment:
       WORKER_NAME: worker-media
       REDIS_URL: redis://${MAIN_HOST:-host.docker.internal}:6379/0
@@ -27,7 +27,7 @@ services:
       - ./app:/srv/worker-media/app
       - ../shared/crt_shared:/srv/shared/crt_shared
     ports:
-      - "8103:8103"
+      - "8104:8104"
     extra_hosts:
       - "host.docker.internal:host-gateway"
 

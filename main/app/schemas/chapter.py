@@ -4,16 +4,24 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 ChapterStatus = Literal["draft", "ready", "processing", "completed", "error"]
+MAX_INT = 2_147_483_647  # cột INTEGER của PostgreSQL
+NO_NUL = r"^[^\x00]*$"  # PostgreSQL không lưu được ký tự NUL trong chuỗi
 
 
 class ChapterCreate(BaseModel):
-    chapter_number: int = Field(..., ge=1, description="Số chapter (số nguyên dương >= 1)")
-    title: str | None = Field(default=None, max_length=255, description="Tiêu đề chapter")
+    chapter_number: int = Field(
+        ..., ge=1, le=MAX_INT, description="Số chapter (số nguyên dương >= 1)"
+    )
+    title: str | None = Field(
+        default=None, max_length=255, pattern=NO_NUL, description="Tiêu đề chapter"
+    )
 
 
 class ChapterUpdate(BaseModel):
-    chapter_number: int | None = Field(default=None, ge=1, description="Số chapter (>= 1)")
-    title: str | None = Field(default=None, max_length=255)
+    chapter_number: int | None = Field(
+        default=None, ge=1, le=MAX_INT, description="Số chapter (>= 1)"
+    )
+    title: str | None = Field(default=None, max_length=255, pattern=NO_NUL)
     status: ChapterStatus | None = None
 
 

@@ -9,6 +9,28 @@ from app.repositories.base import BaseRepository
 class UserRepository(BaseRepository[User]):
     model = User
 
+    def lock(self, user_id: int) -> User | None:
+        """Khoá dòng user tới hết transaction và đọc lại dữ liệu mới nhất.
+
+        Mọi thao tác mở / kết thúc phiên phải khoá trước, nếu không 2 request cùng lúc để lại
+        token sống ngoài ý muốn (D053). FOR NO KEY UPDATE: không chặn các bảng trỏ tới users.
+        """
+        return self.db.scalar(
+            select(User)
+            .where(User.id == user_id)
+            .with_for_update(key_share=True)
+            .execution_options(populate_existing=True)
+        )
+
+    def lock_admins(self) -> None:
+        """Khoá mọi admin (theo id, tránh deadlock) trước khi đếm admin còn hoạt động."""
+        self.db.execute(
+            select(User.id)
+            .where(User.system_role == "admin")
+            .order_by(User.id)
+            .with_for_update(key_share=True)
+        )
+
     def get_by_username(self, username: str) -> User | None:
         return self.db.scalar(select(User).where(User.username == username))
 
@@ -19,6 +41,25 @@ class UserRepository(BaseRepository[User]):
         """Tìm theo username hoặc email (đều lưu dạng chữ thường)."""
         value = identifier.strip().lower()
         return self.db.scalar(select(User).where(or_(User.username == value, User.email == value)))
+
+    @staticmethod
+    def _matches(query: str, *, partial_email: bool = True):
+        """Tìm không phân biệt hoa thường; % và _ là ký tự thường (autoescape).
+
+        partial_email=False: email phải khớp nguyên vẹn, để không dò được email của
+        người khác bằng cách gõ dần từng ký tự.
+        """
+        text = query.strip()
+        by_email = (
+            User.email.icontains(text, autoescape=True)
+            if partial_email
+            else func.lower(User.email) == text.lower()
+        )
+        return or_(
+            User.username.icontains(text, autoescape=True),
+            User.display_name.icontains(text, autoescape=True),
+            by_email,
+        )
 
     def search(
         self,
@@ -43,14 +84,7 @@ class UserRepository(BaseRepository[User]):
         if status:
             stmt = stmt.where(User.status == status)
         if query:
-            pattern = f"%{query.strip()}%"
-            stmt = stmt.where(
-                or_(
-                    User.username.ilike(pattern),
-                    User.email.ilike(pattern),
-                    User.display_name.ilike(pattern),
-                )
-            )
+            stmt = stmt.where(self._matches(query))
         total = self.db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
         items = self.db.scalars(stmt.order_by(User.id).offset(offset).limit(limit)).all()
         return items, total
@@ -87,6 +121,8 @@ class UserRepository(BaseRepository[User]):
         query: str | None,
         offset: int,
         limit: int,
+        *,
+        partial_email: bool = True,
     ) -> tuple[Sequence[User], int]:
         from app.models.project import ProjectMember
 
@@ -98,14 +134,7 @@ class UserRepository(BaseRepository[User]):
             User.id.not_in(member_subquery),
         )
         if query and query.strip():
-            pattern = f"%{query.strip()}%"
-            stmt = stmt.where(
-                or_(
-                    User.username.ilike(pattern),
-                    User.email.ilike(pattern),
-                    User.display_name.ilike(pattern),
-                )
-            )
+            stmt = stmt.where(self._matches(query, partial_email=partial_email))
         total = self.db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
         items = self.db.scalars(
             stmt.order_by(User.username.asc()).offset(offset).limit(limit)

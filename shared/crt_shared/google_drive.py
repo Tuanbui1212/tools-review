@@ -11,7 +11,14 @@ logger = logging.getLogger(__name__)
 
 FOLDER_MIME = "application/vnd.google-apps.folder"
 DEFAULT_ROOT_FOLDER_NAME = "ComicReviewTool_5TB"
-ITEM_FIELDS = "id, name, mimeType, createdTime, parents, appProperties"
+ITEM_FIELDS = (
+    "id, name, mimeType, createdTime, parents, appProperties, size, "
+    "imageMediaMetadata(width, height), videoMediaMetadata(width, height, durationMillis)"
+)
+
+
+# Drive cho phép upload 1 request tới 5 MB.
+SIMPLE_UPLOAD_MAX_BYTES = 5 * 1024 * 1024
 
 
 class GoogleDriveClient:
@@ -54,6 +61,10 @@ class GoogleDriveClient:
                 "drive", "v3", credentials=self.credentials, cache_discovery=False
             )
         return self._local.service
+
+    def about(self) -> dict[str, Any]:
+        """Tài khoản đang liên kết + dung lượng (gọi mạng: token hỏng thì raise)."""
+        return self.service.about().get(fields="user(emailAddress), storageQuota").execute()
 
     def find_folder(self, folder_name: str, parent_id: str | None = None) -> str | None:
         """Tìm thư mục theo tên (không tạo). Không có trả None."""
@@ -158,7 +169,9 @@ class GoogleDriveClient:
         parent_folder_id: str,
     ) -> dict[str, Any]:
         """Tải file lên Google Drive, trả {"id", "name", "size"}."""
-        media = MediaIoBaseUpload(io.BytesIO(content), mimetype=mime_type, resumable=True)
+        # File nhỏ (ảnh panel, ảnh trang thường) gửi 1 request; resumable tốn thêm 1 vòng mạng.
+        resumable = len(content) > SIMPLE_UPLOAD_MAX_BYTES
+        media = MediaIoBaseUpload(io.BytesIO(content), mimetype=mime_type, resumable=resumable)
         file_metadata = {
             "name": filename,
             "parents": [parent_folder_id],

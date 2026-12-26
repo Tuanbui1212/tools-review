@@ -1,8 +1,10 @@
 from collections.abc import Sequence
 
-from sqlalchemy import delete, select
+from crt_shared.material_files import media_type_of, register_files
+from sqlalchemy import delete, select, update
 
 from app.models.chapter import Chapter, ChapterPage
+from app.models.material_file import MaterialFile
 from app.repositories.base import BaseRepository
 
 
@@ -42,11 +44,31 @@ class ChapterPageRepository(BaseRepository[ChapterPage]):
         if chapter.status == "draft" and chapter.total_pages > 0:
             chapter.status = "ready"
         self.db.add(chapter)
+        # Thông số file (D081) đi chung transaction với trang
+        register_files(
+            self.db,
+            MaterialFile.__table__,
+            [
+                {
+                    "project_id": chapter.project_id,
+                    "chapter_id": chapter.id,
+                    "storage_ref": p.file_path,
+                    "media_type": media_type_of(p.mime_type),
+                    "role": "page",
+                    "mime_type": p.mime_type,
+                    "size_bytes": p.file_size_bytes,
+                    "width": p.width,
+                    "height": p.height,
+                    "file_hash": p.file_hash,
+                }
+                for p in pages
+            ],
+        )
         self.db.commit()
 
     def reorder_pages(self, chapter: Chapter, page_ids: list[int]) -> Sequence[ChapterPage]:
         current_pages = {p.id: p for p in self.list_by_chapter(chapter.id)}
-        if set(page_ids) != set(current_pages.keys()):
+        if len(page_ids) != len(current_pages) or set(page_ids) != set(current_pages):
             raise ValueError("Danh sách page_ids không khớp với danh sách trang của chapter")
 
         # Bước 1: Gán page_number tạm sang số dương lớn để tránh vi phạm UniqueConstraint
@@ -70,19 +92,15 @@ class ChapterPageRepository(BaseRepository[ChapterPage]):
         self.db.delete(page)
         self.db.flush()
 
-        # Lấy các trang phía sau và dồn lại số trang
-        subsequent_pages = self.db.scalars(
-            select(ChapterPage)
-            .where(
-                ChapterPage.chapter_id == chapter.id,
-                ChapterPage.page_number > deleted_number,
+        # Dồn số các trang phía sau, qua số tạm lớn như reorder_pages: UNIQUE kiểm tra từng dòng,
+        # trừ thẳng 1 thì trùng số khi thứ tự trang khác thứ tự id (sau khi sắp xếp lại)
+        in_chapter = ChapterPage.chapter_id == chapter.id
+        for after, shift in ((deleted_number, 1_000_000), (1_000_000, -1_000_001)):
+            self.db.execute(
+                update(ChapterPage)
+                .where(in_chapter, ChapterPage.page_number > after)
+                .values(page_number=ChapterPage.page_number + shift)
             )
-            .order_by(ChapterPage.page_number.asc())
-        ).all()
-
-        for p in subsequent_pages:
-            p.page_number -= 1
-            self.db.add(p)
 
         chapter.total_pages = max(0, chapter.total_pages - 1)
         if chapter.total_pages == 0:

@@ -13,9 +13,16 @@ from fastapi.responses import JSONResponse
 
 from app import __version__
 from app.controllers.router import api_router, v1_router
+from app.controllers.storage_controller import callback_router as storage_callback_router
+from app.core.audit import AuditMiddleware, audit_error
 from app.core.config import get_settings
 from app.core.errors import error_body, register_exception_handlers
-from app.core.logging_setup import request_ctx_var, request_logger, setup_logging
+from app.core.logging_setup import (
+    client_ip,
+    request_ctx_var,
+    request_logger,
+    setup_logging,
+)
 from app.integrations.storage import ensure_bucket
 from app.schemas.common import ErrorResponse
 
@@ -33,7 +40,7 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     # Nới số luồng cho endpoint đồng bộ (mặc định 40) để upload / chờ worker không làm nghẽn API
     anyio.to_thread.current_default_thread_limiter().total_tokens = settings.threadpool_size
     await asyncio.to_thread(ensure_bucket)
-    # Dọn task treo / dọn _trash trên Drive / file mồ côi KHÔNG chạy trong API:
+    # Dọn task treo / dọn _trash trên Drive KHÔNG chạy trong API:
     # process batch riêng ở thư mục batch/ (D074, D077).
     logger.info(
         "Main khởi động: version=%s env=%s storage=%s log_dir=%s",
@@ -59,13 +66,6 @@ app = FastAPI(
         409: {"model": ErrorResponse},
     },
 )
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=settings.cors_origins,
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
 register_exception_handlers(app)
 
 INTERNAL_PREFIX = "/api/v1/internal/"
@@ -84,16 +84,9 @@ async def require_internal_token(request: Request, call_next):
     return await call_next(request)
 
 
-def _client_ip(request: Request) -> str:
-    forwarded = request.headers.get("x-forwarded-for")
-    if forwarded:
-        return forwarded.split(",")[0].strip()
-    return request.client.host if request.client else "-"
-
-
 @app.middleware("http")
 async def log_requests(request: Request, call_next):
-    """Ghi log mọi request (khai báo sau cùng nên chạy ngoài cùng, bọc cả middleware token).
+    """Ghi log mọi request (khai báo sau nên bọc cả middleware token, chỉ trong AuditMiddleware).
 
     - Mỗi request có mã req=<8 ký tự> (trả lại ở header X-Request-ID) để lọc log theo request.
     - Chỉ ghi path, KHÔNG ghi query string (URL media có chữ ký, WebSocket có token).
@@ -115,8 +108,9 @@ async def log_requests(request: Request, call_next):
                 method,
                 path,
                 ms,
-                _client_ip(request),
+                client_ip(request),
             )
+            audit_error("internal_error", "Lỗi máy chủ")
             response = JSONResponse(
                 status_code=500,
                 content=error_body(
@@ -137,7 +131,7 @@ async def log_requests(request: Request, call_next):
             level = logging.INFO
         slow = " CHẬM" if ms >= settings.slow_request_ms else ""
         request_logger.log(
-            level, "%s %s -> %d %.0fms%s ip=%s", method, path, status, ms, slow, _client_ip(request)
+            level, "%s %s -> %d %.0fms%s ip=%s", method, path, status, ms, slow, client_ip(request)
         )
         response.headers["X-Request-ID"] = req_id
         return response
@@ -145,5 +139,17 @@ async def log_requests(request: Request, call_next):
         request_ctx_var.reset(token)
 
 
+# Thêm sau cùng = ngoài cùng: thấy mã trạng thái cuối, kể cả 500 do log_requests tạo ra (M14)
+app.add_middleware(AuditMiddleware)
+# CORS bọc ngoài cùng: response 500 / 401 do middleware tự tạo cũng phải có header CORS
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=settings.cors_origins,
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
 app.include_router(api_router, prefix="/api")
 app.include_router(v1_router, prefix="/api/v1")
+app.include_router(storage_callback_router)

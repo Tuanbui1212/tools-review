@@ -1,10 +1,6 @@
-"""Process batch dọn dẹp (D074, D077): project riêng, KHÔNG nằm trong API Main.
+"""Process batch BT-01, BT-02, BT-04 (D077, D080): project riêng, KHÔNG nằm trong API Main.
 
-    python -m app            # chạy liên tục, mỗi BATCH_TICK_SECONDS (mặc định 60 s) 1 lượt
-    python -m app --once     # chạy 1 lượt rồi thoát (cron / kiểm tra tay)
-
-Xem app/runner.py. Logic dọn dùng chung với Main nằm ở ../shared (crt_shared.task_sweeper,
-crt_shared.storage_cleanup).
+Cách chạy: app/runner.py. Mỗi con batch 1 file trong app/jobs/.
 """
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"

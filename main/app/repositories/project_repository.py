@@ -11,10 +11,24 @@ from app.repositories.base import BaseRepository
 class ProjectRepository(BaseRepository[Project]):
     model = Project
 
+    def get(self, id_: int) -> Project | None:
+        """Dự án đã bị BT-02 xoá hẳn (purged_at) coi như không còn (D082)."""
+        project = super().get(id_)
+        return project if project is not None and project.purged_at is None else None
+
+    def lock(self, project_id: int) -> Project | None:
+        """Khoá dòng dự án tới hết transaction (khôi phục không được chạy cùng lúc BT-02)."""
+        return self.db.scalar(
+            select(Project)
+            .where(Project.id == project_id, Project.purged_at.is_(None))
+            .with_for_update(key_share=True)  # không chặn chapter / task mới trỏ tới dự án
+            .execution_options(populate_existing=True)
+        )
+
     def get_with_details(self, project_id: int) -> Project | None:
         stmt = (
             select(Project)
-            .where(Project.id == project_id)
+            .where(Project.id == project_id, Project.purged_at.is_(None))
             .options(
                 joinedload(Project.owner),
                 selectinload(Project.members).joinedload(ProjectMember.user),
@@ -53,9 +67,10 @@ class ProjectRepository(BaseRepository[Project]):
         offset: int,
         limit: int,
     ) -> tuple[Sequence[Project], int]:
-        stmt = select(Project).options(
-            joinedload(Project.owner),
-            selectinload(Project.members),
+        stmt = (
+            select(Project)
+            .where(Project.purged_at.is_(None))
+            .options(joinedload(Project.owner), selectinload(Project.members))
         )
 
         vis = self._visibility_condition(actor)
@@ -69,7 +84,7 @@ class ProjectRepository(BaseRepository[Project]):
             stmt = stmt.where(Project.comic_type == comic_type)
 
         if query:
-            stmt = stmt.where(Project.name.ilike(f"%{query.strip()}%"))
+            stmt = stmt.where(Project.name.icontains(query.strip(), autoescape=True))
 
         total = self.db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
         items = (
@@ -85,7 +100,7 @@ class ProjectRepository(BaseRepository[Project]):
             func.count(Project.id).label("total"),
             func.count(case((Project.deleted_at.is_(None), Project.id))).label("active"),
             func.count(case((Project.deleted_at.is_not(None), Project.id))).label("archived"),
-        )
+        ).where(Project.purged_at.is_(None))
         vis = self._visibility_condition(actor)
         if vis is not None:
             stmt = stmt.where(vis)

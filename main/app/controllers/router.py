@@ -1,6 +1,7 @@
 from fastapi import APIRouter
 
 from app.controllers import (
+    audit_log_controller,
     auth_controller,
     chapter_controller,
     dialogue_controller,
@@ -9,6 +10,7 @@ from app.controllers import (
     invitation_controller,
     panel_controller,
     project_controller,
+    storage_controller,
     task_controller,
     user_controller,
 )
@@ -28,3 +30,5 @@ v1_router.include_router(panel_controller.router)
 v1_router.include_router(dialogue_controller.router)
 v1_router.include_router(glossary_controller.router)
 v1_router.include_router(task_controller.router)
+v1_router.include_router(storage_controller.router)
+v1_router.include_router(audit_log_controller.router)

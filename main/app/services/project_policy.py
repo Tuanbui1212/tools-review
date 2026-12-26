@@ -40,6 +40,11 @@ class ProjectPolicy:
         )
 
     @staticmethod
+    def can_see_candidate_private(actor: User) -> bool:
+        """Thấy email và vai trò hệ thống của người chưa vào dự án khi tìm để mời (D086)."""
+        return actor.system_role == "admin"
+
+    @staticmethod
     def can_delete(actor: User, project: Project, membership: ProjectMember | None = None) -> bool:
         """Xoá mềm project."""
         return ProjectPolicy.can_manage_members(actor, project, membership)

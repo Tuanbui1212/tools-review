@@ -1,7 +1,7 @@
 [project]
 name = "comic-review-batch"
-version = "0.1.0"
-description = "Batch dọn dẹp: task kẹt, _trash trên Google Drive, bản ghi xoá mềm quá hạn, file mồ côi"
+version = "0.2.0"
+description = "Batch: BT-01 dung lượng, BT-02 xoá vật lý sau 7 ngày, BT-04 task kẹt, dò file mồ côi"
 requires-python = ">=3.12"
 dependencies = [
     # Package dùng chung ../shared (DB + Google Drive + logic dọn, D075 / D077):
@@ -14,6 +14,8 @@ dependencies = [
     "celery>=5.4,<6",
     "redis>=6.1,<7",
     "packaging>=24.0",
+    # Giờ Việt Nam cho lịch chạy (máy / image không có sẵn dữ liệu múi giờ)
+    "tzdata>=2024.1",
     "google-api-python-client>=2.150,<3",
     "google-auth>=2.36,<3",
 ]

@@ -179,6 +179,38 @@ def test_upload_images_natural_sort_and_duplicates(client, make_user, login) -> 
     assert chap["status"] == "ready"
 
 
+def test_upload_in_batches_keeps_user_order(client, make_user, login) -> None:
+    """Web gửi chapter thành nhiều lượt nhỏ: trang nối tiếp nhau, keep_order giữ thứ tự gửi."""
+    make_user("batcher")
+    user = auth(login("batcher"))
+    project_id = client.post("/api/v1/projects", json={"name": "Batch"}, headers=user).json()["id"]
+    chapter_id = client.post(
+        f"/api/v1/projects/{project_id}/chapters", json={"chapter_number": 1}, headers=user
+    ).json()["id"]
+    colors = ["red", "green", "blue", "yellow", "purple"]
+
+    def send(names: list[str], keep_order: bool) -> list[dict]:
+        files = [
+            ("files", (n, io.BytesIO(_create_sample_image(100 + i, 150, colors[i])), "image/jpeg"))
+            for i, n in enumerate(names)
+        ]
+        res = client.post(
+            f"/api/v1/chapters/{chapter_id}/upload-images",
+            files=files,
+            data={"keep_order": str(keep_order).lower()},
+            headers=user,
+        )
+        assert res.status_code == 200, res.text
+        return res.json()
+
+    # Lượt 1: người dùng kéo thả "b" lên trước "a" -> giữ nguyên thứ tự gửi
+    send(["b.jpg", "a.jpg"], keep_order=True)
+    # Lượt 2 nối tiếp sau trang 2, vẫn giữ thứ tự gửi
+    pages = send(["z.jpg", "c.jpg", "m.jpg"], keep_order=True)
+    assert [p["original_filename"] for p in pages] == ["b.jpg", "a.jpg", "z.jpg", "c.jpg", "m.jpg"]
+    assert [p["page_number"] for p in pages] == [1, 2, 3, 4, 5]
+
+
 def test_upload_zip_and_filter_junk(client, make_user, login) -> None:
     make_user("zip_user")
     user = auth(login("zip_user"))

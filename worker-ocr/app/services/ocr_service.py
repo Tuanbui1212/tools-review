@@ -14,6 +14,7 @@ from __future__ import annotations
 import os
 import re
 import threading
+import time
 from typing import Any
 
 import cv2
@@ -43,6 +44,9 @@ _TESS_LANG = {
     "korean": "kor",
 }
 
+# Nạp model lỗi (hết VRAM, file tạm khoá...): chờ chừng này giây rồi mới thử nạp lại
+MODEL_RETRY_SECONDS = 60.0
+
 _LETTER_RE = re.compile(r"[^\W\d_]", re.UNICODE)
 
 
@@ -55,11 +59,16 @@ class _ModelHub:
 
     _lock = threading.Lock()
     _detector: Any = None
-    _detector_failed = False
+    _detector_failed_at: float | None = None
     _vietocr: Any = None
-    _vietocr_failed = False
+    _vietocr_failed_at: float | None = None
     _device: str | None = None
     _tesseract: bool | None = None
+
+    @staticmethod
+    def _cooling(failed_at: float | None) -> bool:
+        """Vừa nạp lỗi: chưa thử lại ngay (mỗi khung nạp lại 1 lần thì quá chậm)."""
+        return failed_at is not None and time.monotonic() - failed_at < MODEL_RETRY_SECONDS
 
     @classmethod
     def device(cls) -> str:
@@ -81,26 +90,26 @@ class _ModelHub:
 
     @classmethod
     def detector(cls) -> Any | None:
-        if cls._detector is not None or cls._detector_failed:
+        if cls._detector is not None or cls._cooling(cls._detector_failed_at):
             return cls._detector
         with cls._lock:
-            if cls._detector is None and not cls._detector_failed:
+            if cls._detector is None and not cls._cooling(cls._detector_failed_at):
                 try:
                     from rapidocr_onnxruntime import RapidOCR
 
                     cls._detector = RapidOCR()
                     log_dialogue("[OCR] Đã nạp bộ phát hiện chữ RapidOCR (PP-OCRv4 det).")
                 except Exception as e:
-                    cls._detector_failed = True
+                    cls._detector_failed_at = time.monotonic()
                     log_dialogue_error("[OCR] Không nạp được RapidOCR", e)
         return cls._detector
 
     @classmethod
     def vietocr(cls) -> Any | None:
-        if cls._vietocr is not None or cls._vietocr_failed:
+        if cls._vietocr is not None or cls._cooling(cls._vietocr_failed_at):
             return cls._vietocr
         with cls._lock:
-            if cls._vietocr is None and not cls._vietocr_failed:
+            if cls._vietocr is None and not cls._cooling(cls._vietocr_failed_at):
                 try:
                     from vietocr.tool.config import Cfg
                     from vietocr.tool.predictor import Predictor
@@ -116,7 +125,7 @@ class _ModelHub:
                     cls._vietocr = Predictor(cfg)
                     log_dialogue(f"[OCR] Đã nạp VietOCR vgg_transformer (device={cfg['device']}).")
                 except Exception as e:
-                    cls._vietocr_failed = True
+                    cls._vietocr_failed_at = time.monotonic()
                     log_dialogue_error("[OCR] Không nạp được VietOCR", e)
         return cls._vietocr
 
@@ -222,7 +231,8 @@ class OCRService:
     def _detect_lines(self, img: np.ndarray) -> list[tuple[int, int, int, int]]:
         det = _ModelHub.detector()
         if det is None:
-            return []
+            # Không được trả rỗng: khung sẽ bị coi là "không có chữ" và lời thoại cũ bị xoá
+            raise RuntimeError("Bộ phát hiện chữ (RapidOCR) chưa nạp được, xem log worker-ocr")
         result, _ = det(img, use_det=True, use_cls=False, use_rec=False)
         boxes: list[tuple[int, int, int, int]] = []
         for poly in result or []:
@@ -255,8 +265,10 @@ class OCRService:
 
     def _read_tesseract(self, crop: np.ndarray, source_lang: str) -> tuple[str, float]:
         """Đọc 1 vùng bằng Tesseract (1 lần, PSM 6) - chỉ dùng làm dự phòng."""
-        if not _ModelHub.tesseract_available() or crop is None or crop.size == 0:
+        if crop is None or crop.size == 0:
             return "", 0.0
+        if not _ModelHub.tesseract_available():
+            raise RuntimeError("Không có engine đọc chữ (VietOCR / Tesseract) trên worker này")
         import pytesseract
         from pytesseract import Output
 

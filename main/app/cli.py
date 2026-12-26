@@ -13,7 +13,9 @@ if hasattr(sys.stdout, "reconfigure"):
 if hasattr(sys.stderr, "reconfigure"):
     sys.stderr.reconfigure(encoding="utf-8", errors="replace")
 
+from crt_shared.audit_log import write_audit
 from pydantic import ValidationError
+from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
 from app.core.dependencies import get_user_service
@@ -33,6 +35,16 @@ DEV_ACCOUNTS = (
 )
 
 
+def _log(db: Session, action: str, message: str, **fields) -> None:
+    """Ghi nhật ký hoạt động (M14). Lỗi ghi không làm hỏng lệnh đã chạy xong."""
+    try:
+        write_audit(db, action, message, actor_type="system", actor_name="CLI", **fields)
+        db.commit()
+    except Exception as exc:  # noqa: BLE001
+        db.rollback()
+        print(f"Không ghi được nhật ký hoạt động: {type(exc).__name__}", file=sys.stderr)
+
+
 def _create_admin(args: argparse.Namespace) -> int:
     password = getpass.getpass("Mật khẩu: ")
     if password != getpass.getpass("Nhập lại mật khẩu: "):
@@ -47,7 +59,9 @@ def _create_admin(args: argparse.Namespace) -> int:
             system_role="admin",
         )
     except ValidationError as exc:
-        print(f"Dữ liệu không hợp lệ:\n{exc}", file=sys.stderr)
+        print("Dữ liệu không hợp lệ:", file=sys.stderr)
+        for error in exc.errors():  # không in cả `exc`: trong đó có mật khẩu vừa nhập
+            print(f"- {error['loc'][0]}: {error['msg']}", file=sys.stderr)
         return 1
 
     with SessionLocal() as db:
@@ -55,7 +69,24 @@ def _create_admin(args: argparse.Namespace) -> int:
             user = get_user_service(db).bootstrap_admin(data)
         except AppError as exc:
             print(exc.message, file=sys.stderr)
+            _log(
+                db,
+                "system.create_admin",
+                f"Tạo admin “{data.username}” bằng lệnh thất bại: {exc.message}",
+                result="failed",
+                error_code=exc.code,
+                target_type="user",
+                target_name=data.username,
+            )
             return 1
+        _log(
+            db,
+            "system.create_admin",
+            f"Tạo admin “{user.username}” bằng lệnh",
+            target_type="user",
+            target_id=user.id,
+            target_name=user.username,
+        )
     print(f"Đã tạo admin '{user.username}' (id={user.id}).")
     return 0
 
@@ -70,6 +101,8 @@ def _seed_dev(_: argparse.Namespace) -> int:
         service = get_user_service(db)
         admin = None
         root = None  # sub mẫu do root1 tạo để root1 thấy dự án của chúng (D060)
+        created_names: list[str] = []
+        updated_names: list[str] = []
         for username, password, role, display_name in DEV_ACCOUNTS:
             existing = users.get_by_username(username)
             if existing is not None:
@@ -77,6 +110,7 @@ def _seed_dev(_: argparse.Namespace) -> int:
                 existing.failed_login_count = 0
                 existing.login_locked_until = None
                 db.commit()
+                updated_names.append(username)
                 print(f"- {username}: đã cập nhật mật khẩu '{password}'")
                 admin = admin or (existing if existing.system_role == "admin" else None)
                 root = root or (existing if existing.system_role == "root" else None)
@@ -88,27 +122,30 @@ def _seed_dev(_: argparse.Namespace) -> int:
                 display_name=display_name,
                 system_role=role,
             )
-            if role == "admin":
-                admin = service.bootstrap_admin(data)
-            elif role == "sub" and root is not None:
-                service.create_user(root, data)
-            elif admin is not None:
-                created = service.create_user(admin, data)
-                if role == "root":
-                    root = created
-            else:
-                print(f"- {username}: bỏ qua vì chưa có admin để tạo", file=sys.stderr)
+            try:
+                if role == "admin":
+                    admin = service.bootstrap_admin(data)
+                elif role == "sub" and root is not None:
+                    service.create_user(root, data)
+                elif admin is not None:
+                    created = service.create_user(admin, data)
+                    if role == "root":
+                        root = created
+                else:
+                    print(f"- {username}: bỏ qua vì chưa có admin để tạo", file=sys.stderr)
+                    continue
+                created_names.append(username)
+            except AppError as exc:
+                print(f"- {username}: không tạo được ({exc.message})", file=sys.stderr)
                 continue
             print(f"- {username} ({role}): đã tạo, mật khẩu {password}")
-    return 0
-
-
-def _sweep_tasks(_: argparse.Namespace) -> int:
-    from app.services.pipeline_task_service import PipelineTaskService
-
-    with SessionLocal() as db:
-        count = PipelineTaskService(db).sweep_stale_tasks()
-    print(f"Đã đánh lỗi {count} task treo.")
+        _log(
+            db,
+            "system.seed_dev",
+            f"Tạo tài khoản mẫu bằng lệnh: {len(created_names)} tạo mới, "
+            f"{len(updated_names)} đặt lại mật khẩu",
+            detail={"created": created_names, "updated": updated_names},
+        )
     return 0
 
 
@@ -143,28 +180,27 @@ def _auth_google_drive(args: argparse.Namespace) -> int:
         )
 
         port = getattr(args, "port", None) or 8080
-        flow.redirect_uri = f"http://localhost:{port}/"
-        auth_url, _ = flow.authorization_url(prompt="consent", access_type="offline")
-
-        print("\n" + "=" * 70, flush=True)
-        print("ĐANG MỞ TRÌNH DUYỆT ĐĂNG NHẬP GOOGLE DRIVE 5TB...", flush=True)
-        print("NẾU TRÌNH DUYỆT CHƯA TỰ MỞ, BẠN HÃY CLICK VÀO ĐƯỜNG LINK NÀY:", flush=True)
-        print(auth_url, flush=True)
-        print("=" * 70 + "\n", flush=True)
-
-        import subprocess
-
+        # CHỈ để run_local_server tạo link đăng nhập (1 link, 1 mã `state`). Trước đây tự tạo
+        # thêm 1 link bằng authorization_url() rồi mở link đó: run_local_server lại tạo link thứ
+        # hai với `state` khác -> Google trả về theo link đầu -> lỗi "mismatching_state".
+        prompt_message = (
+            "\n" + "=" * 70 + "\nĐANG MỞ TRÌNH DUYỆT ĐĂNG NHẬP GOOGLE DRIVE...\n"
+            "NẾU TRÌNH DUYỆT CHƯA TỰ MỞ, HÃY MỞ ĐƯỜNG LINK NÀY (chỉ dùng link này):\n{url}\n"
+            + "=" * 70
+            + "\n"
+        )
+        oauth_kwargs = {
+            "prompt": "consent",
+            "access_type": "offline",
+            "authorization_prompt_message": prompt_message,
+            "success_message": "Đã xác thực Google Drive. Có thể đóng tab này.",
+            "open_browser": True,
+        }
         try:
-            subprocess.Popen(f'cmd /c start "" "{auth_url}"', shell=True)
-        except Exception:
-            pass
-
-        try:
-            creds = flow.run_local_server(port=port, open_browser=False)
+            creds = flow.run_local_server(port=port, **oauth_kwargs)
         except OSError:
-            print("Port 8080 đang bận, thử với port ngẫu nhiên...", flush=True)
-            flow.redirect_uri = None
-            creds = flow.run_local_server(port=0, prompt="consent", access_type="offline")
+            print(f"Port {port} đang bận, thử với port ngẫu nhiên...", flush=True)
+            creds = flow.run_local_server(port=0, **oauth_kwargs)
 
         if not creds.refresh_token:
             print(
@@ -236,11 +272,6 @@ def main(argv: list[str] | None = None) -> int:
 
     seed_dev = commands.add_parser("seed-dev", help="Tạo tài khoản mẫu (chỉ khi phát triển)")
     seed_dev.set_defaults(handler=_seed_dev)
-
-    sweep = commands.add_parser(
-        "sweep-tasks", help="Đánh lỗi các task treo (worker chết giữa chừng / mất liên lạc)"
-    )
-    sweep.set_defaults(handler=_sweep_tasks)
 
     auth_gdrive = commands.add_parser(
         "auth-google-drive", help="Xác thực OAuth2 kết nối 5TB Google Drive"

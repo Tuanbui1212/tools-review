@@ -119,8 +119,9 @@ class UserCandidateRead(BaseModel):
     id: int
     username: str
     display_name: str | None = None
-    email: str
-    system_role: str
+    # Chỉ admin nhận được hai trường này, người khác nhận null (D086)
+    email: str | None = None
+    system_role: str | None = None
 
 
 class UserCandidatePage(BaseModel):

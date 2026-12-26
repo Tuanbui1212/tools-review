@@ -6,15 +6,12 @@ from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 
 import pytest
-from crt_shared.task_sweeper import SWEEP_ADVISORY_LOCK_KEY
 from fastapi.testclient import TestClient
-from sqlalchemy import Engine, func, select
 from sqlalchemy.orm import Session
 
-from app.core.config import get_settings
 from app.core.errors import ServiceUnavailableError
 from app.models.chapter import Chapter
-from app.models.pipeline_task import PipelineTask, PipelineTaskEvent
+from app.models.pipeline_task import PipelineTask
 from app.models.project import Project, ProjectMember
 from app.models.user import User
 from app.services import pipeline_task_service as pts
@@ -196,103 +193,6 @@ def test_events_require_view_permission(
 
 
 # ---------------------------------------------------------------- bộ dọn task kẹt (mỗi phút)
-
-
-def test_sweeper_limits_from_settings(db_session: Session) -> None:
-    # Lượt dọn mỗi phút do batch chạy (batch/, D077); lệnh tay của Main dùng cùng quy tắc
-    cfg = PipelineTaskService(db_session).sweep_config()
-    assert cfg.max_runtime_for("ai.extract_panels") == 60
-    assert cfg.max_runtime_for("ai.extract_dialogues") == 180
-    assert cfg.stale_processing_minutes == get_settings().task_stale_processing_minutes
-
-
-def test_sweeper_rules(db_session: Session, setup, revoked) -> None:
-    _, project, chapter = setup
-    # mất liên lạc: heartbeat 11 phút trước (dù updated_at mới)
-    _task(db_session, project, chapter, "lost", heartbeat_min=11, started_min=12)
-    # đang chạy đều, mới bắt đầu
-    _task(db_session, project, chapter, "healthy", heartbeat_min=0.5, started_min=5)
-    # vẫn báo đều nhưng chạy quá 60 phút (giới hạn cắt khung) tính từ started_at
-    _task(db_session, project, chapter, "overtime", heartbeat_min=0.5, started_min=61)
-    # OCR cả chapter giới hạn 180 phút: 61 phút vẫn bình thường
-    _task(
-        db_session,
-        project,
-        chapter,
-        "ocr-long",
-        task_type="ai.extract_dialogues",
-        heartbeat_min=0.5,
-        started_min=61,
-    )
-    # không worker nào nhận
-    _task(db_session, project, chapter, "no-worker", status="pending", updated_min=31)
-    _task(db_session, project, chapter, "queued", status="pending", updated_min=5)
-    # task đồng bộ: Main chết khi đang chờ
-    _task(db_session, project, chapter, "sync-orphan", mode="sync", started_min=6)
-    _task(db_session, project, chapter, "sync-ok", mode="sync", started_min=0.5)
-    _task(db_session, project, chapter, "done", status="completed", started_min=500)
-
-    assert PipelineTaskService(db_session).sweep_stale_tasks() == 4
-
-    assert _status(db_session) == {
-        "lost": "error",
-        "healthy": "processing",
-        "overtime": "error",
-        "ocr-long": "processing",
-        "no-worker": "error",
-        "queued": "pending",
-        "sync-orphan": "error",
-        "sync-ok": "processing",
-        "done": "completed",
-    }
-    by_id = {t.task_id: t for t in db_session.query(PipelineTask).all()}
-    assert "Mất liên lạc" in by_id["lost"].stage_message
-    assert "worker-panel-1@host:11" in by_id["lost"].error_message
-    assert by_id["overtime"].stage_message == "Chạy quá thời gian tối đa"
-    assert "vượt giới hạn 60 phút" in by_id["overtime"].error_message
-    assert by_id["no-worker"].stage_message == "Không có worker nhận tác vụ"
-    assert by_id["sync-orphan"].stage_message == "Tác vụ đồng bộ bị bỏ dở"
-    assert all(by_id[k].finished_at is not None for k in ("lost", "overtime", "no-worker"))
-
-    # Lịch sử: mỗi task bị dọn có 1 dòng "stale" do sweeper ghi, kèm loại
-    events = db_session.scalars(
-        select(PipelineTaskEvent).where(PipelineTaskEvent.event == "stale")
-    ).all()
-    kinds = sorted(e.message.split("]")[0].strip("[") for e in events)
-    assert kinds == ["lost_worker", "no_worker", "overtime", "sync_orphan"]
-    assert all(e.source == "sweeper" and e.to_status == "error" for e in events)
-    # Gửi lệnh dừng worker cho task chạy nền (task đồng bộ không có gì để dừng)
-    assert sorted(revoked) == ["lost", "no-worker", "overtime"]
-    # Chapter không còn kẹt ở "processing"
-    db_session.refresh(chapter)
-    assert chapter.status == "ready"
-
-    # Lượt quét sau không đụng lại task đã dọn
-    assert PipelineTaskService(db_session).sweep_stale_tasks() == 0
-
-
-def test_late_report_after_sweep_is_ignored(
-    client: TestClient, db_session: Session, setup, revoked
-) -> None:
-    _, project, chapter = setup
-    _task(db_session, project, chapter, "late", heartbeat_min=20, started_min=25)
-    assert PipelineTaskService(db_session).sweep_stale_tasks() == 1
-    assert _report(client, "late", "completed", 100, "w@h:1")["status"] == "error"
-
-
-def test_only_one_main_process_sweeps_at_a_time(
-    db_session: Session, db_engine: Engine, setup, revoked
-) -> None:
-    _, project, chapter = setup
-    _task(db_session, project, chapter, "stuck", heartbeat_min=30, started_min=40)
-    with db_engine.connect() as other:  # tiến trình Main khác đang giữ khoá dọn
-        assert other.scalar(select(func.pg_try_advisory_lock(SWEEP_ADVISORY_LOCK_KEY)))
-        try:
-            assert PipelineTaskService(db_session).sweep_stale_tasks() == 0
-            assert _status(db_session)["stuck"] == "processing"
-        finally:
-            other.scalar(select(func.pg_advisory_unlock(SWEEP_ADVISORY_LOCK_KEY)))
-    assert PipelineTaskService(db_session).sweep_stale_tasks() == 1
 
 
 # ---------------------------------------------------------------- task đồng bộ có bản ghi

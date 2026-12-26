@@ -10,6 +10,7 @@ from typing import Any
 
 from celery import Celery
 from celery.result import AsyncResult
+from crt_shared.celery_support import BROKER_TRANSPORT_OPTIONS
 
 from app.core.config import get_settings
 from app.core.errors import ServiceUnavailableError
@@ -20,7 +21,11 @@ from app.core.logging_setup import task_logger
 def get_task_queue() -> Celery:
     settings = get_settings()
     app = Celery("main-producer", broker=settings.redis_url, backend=settings.redis_url)
-    app.conf.update(broker_connection_timeout=2, broker_connection_max_retries=1)
+    app.conf.update(
+        broker_connection_timeout=2,
+        broker_connection_max_retries=1,
+        broker_transport_options=BROKER_TRANSPORT_OPTIONS,
+    )
     return app
 
 

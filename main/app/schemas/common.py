@@ -12,7 +12,8 @@ class PageParams:
 
     @property
     def offset(self) -> int:
-        return (self.page - 1) * self.page_size
+        # Trang lớn quá BIGINT: vẫn là "vượt quá trang cuối" -> rỗng, không để DB báo lỗi
+        return min((self.page - 1) * self.page_size, 2**63 - 1)
 
 
 class Page[T](BaseModel):

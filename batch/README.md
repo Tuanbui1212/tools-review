@@ -1,35 +1,48 @@
-# Batch dọn dẹp (D074, D077)
+# Batch (D074, D077, D080–D084)
 
-Project riêng, **không chạy trong API Main** và không dùng code của Main. Mỗi phút chạy 1 lượt, mỗi việc lỗi không chặn việc khác:
+Project riêng, **không chạy trong API Main** và không dùng code của Main. Giờ Việt Nam. Đặc tả đầy đủ: `Docs/02-design/architecture/batch.md`.
 
-| # | Việc | Làm gì |
-|---|------|--------|
-| 1 | `sweep_tasks` | Đánh lỗi task kẹt: worker mất liên lạc 10 phút, chạy quá giờ, không worker nhận 30 phút, task đồng bộ treo 5 phút (D072). Gửi lệnh dừng worker. |
-| 2 | `purge_trash` | Xoá **hẳn** file / thư mục nằm trong thư mục `_trash` trên Google Drive quá `TRASH_RETENTION_DAYS` ngày (mặc định 7). |
-| 3 | `purge_deleted` | Xoá hẳn khỏi DB chapter / dự án đã xoá mềm quá 7 ngày (kèm trang, panel, lời thoại, task). Trước đó đảm bảo thư mục ảnh đã vào `_trash`. |
-| 4 | `scan_orphans` | Mỗi lượt dò vài dự án: file trên Drive không DB nào trỏ tới và tạo đã quá 24 giờ → chuyển vào `_trash`. |
+| Mã | Lịch | Làm gì |
+|---|---|---|
+| BT-01 | 01:00 | Đối chiếu file với Google Drive (`material_files`), ghi dung lượng theo ngày (`storage_daily_stats`) |
+| BT-02 | 02:00 | Xoá **vật lý** dự án, chapter và file trong `_trash` quá `TRASH_RETENTION_DAYS` ngày (mặc định 7). Dự án chỉ còn dòng `projects` |
+| BT-03 | 03:00 | Xoá nhật ký hoạt động quá hạn: 90 ngày với đăng nhập, kết quả task, lượt batch; 1 năm với mọi thứ còn lại |
+| BT-04 | Mỗi phút | Bắt task kẹt theo nguyên nhân, ghi `closed_by` / `close_code` / `closed_reason`, tự chạy lại một lần khi mất worker hoặc mất tin nhắn |
 
-Google Drive lỗi (mất mạng, hết hạn đăng nhập `invalid_grant`) thì việc 2–4 ghi 1 dòng cảnh báo và lượt sau tự thử lại; việc 1 vẫn chạy.
+**Batch nào xoá gì**
+
+| Mã | Xoá gì | Khi nào | Không xoá |
+|---|---|---|---|
+| BT-01 | **Không xoá ảnh hay dữ liệu.** Chỉ bỏ dòng thông số thừa trong `material_files` | File không còn trên Drive và không ai dùng | File còn được dùng mà mất trên Drive: chỉ đánh dấu `missing` |
+| BT-02 | **Dữ liệu đã xoá mềm**: dự án, chapter và ảnh trong `_trash`, cả trên Drive lẫn trong DB | Đã xoá quá 7 ngày | Dòng `projects` của dự án (giữ lại để tra cứu); nhật ký hoạt động |
+| BT-03 | **Nhật ký hoạt động** (`audit_logs`) | Quá 90 ngày: đăng nhập, đăng xuất, kết quả task, lượt batch, task kẹt. Quá 1 năm: mọi thứ còn lại | Dự án, chapter, ảnh |
+| BT-04 | **Không xoá gì** | | Chỉ đóng, cảnh báo hoặc chạy lại task kẹt |
+
+- BT-04 chạy luồng riêng, nên lượt đêm kéo dài không làm nó ngừng.
+- Lịch sử nằm ở bảng `batch_runs`. Máy tắt qua giờ chạy thì khi bật lại batch chạy bù một lượt. Lượt lỗi thử lại tối đa 3 lần, cách nhau 15 phút.
+- Chưa liên kết Google Drive thì BT-01, BT-02 chờ; BT-03, BT-04 vẫn chạy.
+- Mỗi lượt BT-01 / BT-02 / BT-03, mỗi dự án / chapter bị xoá vật lý, mỗi task BT-04 đóng hoặc cảnh báo ghi một dòng vào `audit_logs` (admin xem ở **Nhật ký hoạt động**). `--dry-run` không ghi.
 
 ## Cấu trúc
 
 ```
 batch/
 ├── app/
-│   ├── runner.py         BatchRunner: 4 việc, khoá leader, chạy liên tục / 1 lượt
-│   ├── config.py         cấu hình (.env): chu kỳ, số ngày giữ, giới hạn task kẹt, khoá Drive
-│   ├── queue.py          gửi lệnh dừng task (Celery revoke qua Redis)
+│   ├── runner.py         lịch, hai luồng, khoá leader, lệnh chạy tay
+│   ├── jobs/             mỗi mã một file: bt01_storage_stats, bt02_purge,
+│   │                     bt03_audit_cleanup, bt04_stuck_tasks
+│   ├── history.py        ghi bảng batch_runs, tính lượt cần chạy bù
+│   ├── audit.py          ghi nhật ký hoạt động (bảng audit_logs, D085)
+│   ├── tables.py         các bảng batch dùng (đọc cấu trúc từ DB)
+│   ├── config.py         cấu hình (.env): giờ chạy, số ngày giữ, ngưỡng task kẹt, khoá Drive
+│   ├── queue.py          dừng task, gửi task chạy lại, xem hàng đợi (Celery qua Redis)
 │   └── logging_setup.py  log ra logs/batch-YYYY-MM-DD.log
 ├── tests/                chạy trên DB test của Main (crt_test), Drive giả MemoryStorage
 ├── Dockerfile            build từ gốc repo, chỉ cần ../shared + app/ (image ~500 MB)
 └── docker-compose.yml
 ```
 
-Logic dọn nằm ở package dùng chung `../shared/crt_shared`:
-- `task_sweeper.py`: quy tắc task kẹt và lượt dọn;
-- `storage_cleanup.py`: `_trash`, xoá hẳn bản ghi xoá mềm, dò file mồ côi.
-
-Main dùng cùng code này khi xoá / khôi phục chapter, dự án và cho lệnh tay `python -m app.cli sweep-tasks`. Batch tự đọc / ghi PostgreSQL + Google Drive giống worker (D075); schema DB do Alembic của Main quản lý.
+Batch tự đọc / ghi PostgreSQL + Google Drive giống worker (D075); schema DB do Alembic của Main quản lý.
 
 ## Chạy
 
@@ -37,13 +50,15 @@ Main dùng cùng code này khi xoá / khôi phục chapter, dự án và cho l�
 # Docker (cần PostgreSQL + Redis của Main đang chạy)
 cd batch
 copy .env.example .env           # điền CÙNG bộ khoá GOOGLE_DRIVE_* với main/.env
-docker compose up -d --build
+docker compose up -d --build     # DB phải có migration mới nhất (alembic upgrade head ở main/)
 
 # Không Docker
 cd batch
 pip install -e ../shared -e .[dev]
 python -m app                    # chạy liên tục
 python -m app --once             # chạy 1 lượt rồi thoát
+python -m app --run BT-02 --dry-run   # chỉ liệt kê, không xoá (mã nào cũng dùng được)
+python -m app --run BT-02        # chạy tay ngay
 pytest                           # test (cần DB crt_test đã có schema)
 ```
 
@@ -62,6 +77,6 @@ Không xoá ngay. Ảnh được chuyển vào `_trash` (ID file trên Drive gi�
 | Xoá trang / xoá hết trang | Ảnh trang + ảnh panel của trang → `_trash` |
 | Xoá panel / cắt lại panel | Ảnh panel cũ → `_trash` |
 | Worker huỷ / lỗi sau khi đã gửi ảnh | Ảnh thừa → `_trash` (worker gọi discard) |
-| Worker chết hẳn, không kịp discard | Batch dò file mồ côi → `_trash` sau 24 giờ |
+| Worker chết hẳn, không kịp discard | Ảnh nằm lại thư mục chapter, mất khi chapter / dự án bị BT-02 xoá hẳn. Dung lượng vẫn tính trong BT-01 |
 | Xoá chapter | Cả thư mục chapter → `_trash`. Sau 7 ngày chapter bị xoá hẳn khỏi DB |
 | Xoá dự án (đang có task chạy → 409 `project_busy`) | Thư mục mọi chapter → `_trash`. Khôi phục trong 7 ngày thì ảnh về chỗ cũ. Quá 7 ngày → 409 `restore_expired`, rồi batch xoá hẳn |

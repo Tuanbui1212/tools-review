@@ -13,6 +13,7 @@ không giữ bản sao model. Mọi hàm ghi tự commit.
 from __future__ import annotations
 
 import concurrent.futures
+import contextvars
 import json
 import logging
 import threading
@@ -36,8 +37,10 @@ from sqlalchemy import (
 from sqlalchemy.engine import Connection, RowMapping
 from sqlalchemy.orm import Session
 
+from crt_shared.audit_log import write_audit_safe
 from crt_shared.errors import DataInvalidError, DataNotFoundError, FileMissingError
 from crt_shared.file_storage import FileStorage, sniff_mime
+from crt_shared.material_files import image_size, media_type_of, register_files
 from crt_shared.panel_image import crop_panel, open_image
 
 logger = logging.getLogger(__name__)
@@ -46,7 +49,29 @@ task_logger = logging.getLogger("crt.task")
 ACTIVE_STATUSES = ("pending", "processing")
 TERMINAL_STATUSES = ("completed", "error", "failed", "cancelled")
 MAX_EVENT_MESSAGE = 2000
+MAX_STAGE_MESSAGE = 255  # đúng độ dài cột: câu lỗi dài không được làm hỏng việc đóng task
+MAX_WORKER_NAME = 128
 MAX_PANEL_IMAGES_PER_CALL = 60
+DRIVE_UPLOAD_THREADS = 8
+
+_upload_pool: concurrent.futures.ThreadPoolExecutor | None = None
+_upload_pool_lock = threading.Lock()
+
+
+def _drive_upload_pool() -> concurrent.futures.ThreadPoolExecutor:
+    """Pool upload Drive dùng chung cả process, tạo lần đầu dùng (sau khi Celery fork).
+
+    Luồng sống lâu -> giữ được service + kết nối HTTPS của từng luồng (không bắt tay TLS lại
+    mỗi trang); dùng chung -> nhiều trang cắt song song vẫn tối đa 8 upload cùng lúc."""
+    global _upload_pool
+    if _upload_pool is None:
+        with _upload_pool_lock:
+            if _upload_pool is None:
+                _upload_pool = concurrent.futures.ThreadPoolExecutor(
+                    max_workers=DRIVE_UPLOAD_THREADS, thread_name_prefix="drive-upload"
+                )
+    return _upload_pool
+
 
 TABLE_NAMES = (
     "projects",
@@ -57,6 +82,7 @@ TABLE_NAMES = (
     "project_glossaries",
     "pipeline_tasks",
     "pipeline_task_events",
+    "material_files",
 )
 
 _tables_cache: dict[str, dict[str, Table]] = {}
@@ -94,6 +120,42 @@ def _auto_updated_at(table: Table) -> None:
         ),
         replace_existing=True,
     )
+
+
+TASK_LABELS = {
+    "ai.extract_panels": "Quét khung",
+    "ai.extract_single_page": "Quét khung một trang",
+    "ai.extract_dialogues": "Quét lời thoại",
+    "ai.extract_single_page_dialogues": "Quét lời thoại một trang",
+    "ai.extract_single_panel_dialogues": "Quét lời thoại một khung",
+    "ai.ocr_box": "Đọc chữ một vùng",
+}
+# Số liệu worker trả về -> chữ trong nhật ký
+_RESULT_UNITS = (
+    ("total_pages", "trang"),
+    ("total_panels", "khung"),
+    ("total_dialogues", "câu thoại"),
+)
+
+
+def _strip_nul(value: str | None) -> str | None:
+    return value.replace("\x00", "") if value else value
+
+
+def duration_text(seconds: float) -> str:
+    total = max(0, round(seconds))
+    hours, minutes, secs = total // 3600, total % 3600 // 60, total % 60
+    if hours:
+        return f"{hours} giờ {minutes} phút"
+    return f"{minutes} phút {secs} giây" if minutes else f"{secs} giây"
+
+
+def _brief_error(message: str | None) -> str | None:
+    """1 dòng lỗi dễ đọc: worker có thể gửi cả traceback (dòng cuối mới là lỗi)."""
+    lines = [line.strip() for line in (message or "").splitlines() if line.strip()]
+    if not lines:
+        return None
+    return (lines[-1] if lines[0].startswith("Traceback") else lines[0])[:500]
 
 
 def _now() -> datetime:
@@ -174,16 +236,22 @@ class PipelineStore:
         return folder
 
     def trash_files(self, refs: Iterable[str | None], reason: str) -> int:
-        """Bỏ file vào `_trash` (D074), lỗi chỉ ghi log (batch dò file mồ côi sẽ dọn sau)."""
-        moved = 0
-        for ref in dict.fromkeys(r for r in refs if r):
-            if not self.storage.owns(ref):
-                continue
+        """Bỏ file vào `_trash` (D074), lỗi chỉ ghi log."""
+        todo = [r for r in dict.fromkeys(r for r in refs if r) if self.storage.owns(r)]
+
+        def _one(ref: str) -> bool:
             try:
-                moved += bool(self.storage.trash(ref, reason))
+                return bool(self.storage.trash(ref, reason))
             except Exception as exc:  # noqa: BLE001
                 logger.warning("Không chuyển được file %s vào _trash: %s", ref, exc)
-        return moved
+                return False
+
+        if len(todo) <= 1:
+            return sum(_one(r) for r in todo)
+        # Nhiều file (cắt lại cả chapter: hàng trăm ảnh): chạy song song qua pool Drive chung
+        pool = _drive_upload_pool()
+        futures = [pool.submit(contextvars.copy_context().run, _one, r) for r in todo]
+        return sum(f.result() for f in futures)
 
     def _trash_unused(self, old: Iterable[str | None], new: Iterable[str | None], reason: str):
         keep = {r for r in new if r}
@@ -214,6 +282,7 @@ class PipelineStore:
         to_status: str | None = None,
         message: str | None = None,
         worker_name: str | None = None,
+        detail: dict[str, Any] | None = None,
     ) -> None:
         self.db.execute(
             insert(self.t["pipeline_task_events"]).values(
@@ -225,7 +294,100 @@ class PipelineStore:
                 message=message[:MAX_EVENT_MESSAGE] if message else None,
                 worker_name=worker_name,
                 source=source,
+                detail=detail,
             )
+        )
+
+    def task_info(self, task: dict[str, Any]) -> dict[str, Any]:
+        """Tên dự án, số chapter, người bấm chạy: để viết nhật ký hoạt động."""
+        row = (
+            self.db.execute(
+                text(
+                    "SELECT p.name AS project_name, c.chapter_number, u.username AS started_by"
+                    " FROM pipeline_tasks t JOIN projects p ON p.id = t.project_id"
+                    " LEFT JOIN chapters c ON c.id = t.chapter_id"
+                    " LEFT JOIN users u ON u.id = t.created_by WHERE t.id = :id"
+                ),
+                {"id": task["id"]},
+            )
+            .mappings()
+            .one()
+        )
+        name = TASK_LABELS.get(task["task_type"], f"Tác vụ {task['task_type']}")
+        if row["chapter_number"] is not None:
+            name += f" chapter {row['chapter_number']}"
+        return {
+            **row,
+            "name": name,
+            "title": f"{name} của dự án “{row['project_name']}”",
+            "audit": {
+                "target_type": "task",
+                "target_id": task["task_id"],
+                "target_name": name,
+                "project_id": task["project_id"],
+                "project_name": row["project_name"],
+                "chapter_id": task["chapter_id"],
+            },
+        }
+
+    def _audit_finished(
+        self, task: dict[str, Any], result: dict[str, Any] | None, error: str | None
+    ) -> None:
+        """Nhật ký hoạt động: 1 dòng khi worker làm xong / làm lỗi task chạy nền (D085).
+
+        Task đồng bộ: dòng của người dùng do Main ghi đã đủ. "cancelled": đã có dòng huỷ."""
+        status = task["status"]
+        if task.get("mode") == "sync" or status == "cancelled":
+            return
+        result = result if isinstance(result, dict) else {}
+        try:
+            with self.db.begin_nested():
+                info = self.task_info(task)
+        except Exception as exc:  # noqa: BLE001 - nhật ký lỗi không được làm hỏng việc chính
+            logger.warning("Không ghi được nhật ký task %s: %s", task["task_id"], exc)
+            return
+        detail: dict[str, Any] = {
+            "task_type": task["task_type"],
+            "started_by_id": task.get("created_by"),
+            "started_by": info["started_by"],
+            "attempt": task.get("attempt"),
+            "auto_retry": task.get("retry_of") is not None,
+        }
+        parts = []
+        for key, unit in _RESULT_UNITS:
+            if isinstance(result.get(key), int):
+                detail[key] = result[key]
+                parts.append(f"{result[key]} {unit}")
+        failed_items = 0
+        for key, unit in (("failed_pages", "trang"), ("failed_panels", "khung")):
+            if isinstance(result.get(key), list) and result[key]:
+                failed_items = detail[f"{key}_count"] = len(result[key])
+                parts.append(f"{failed_items} {unit} lỗi")
+        started, finished = task.get("started_at"), task.get("finished_at")
+        if started and finished:
+            seconds = (finished - started).total_seconds()
+            detail["duration_seconds"] = round(seconds, 1)
+            parts.append(duration_text(seconds))
+        if status == "completed":
+            action, outcome = "task.completed", "warning" if failed_items else "success"
+            message = f"{info['title']} xong" + (f": {', '.join(parts)}" if parts else "")
+        else:
+            action, outcome = "task.failed", "failed"
+            detail["error"] = _brief_error(error)
+            reason = _brief_error(task.get("stage_message")) or detail["error"] or "không rõ"
+            if failed_items and detail["error"] and detail["error"] not in reason:
+                reason += f" ({detail['error']})"  # mọi trang / khung đều lỗi: nêu lỗi đầu tiên
+            message = f"{info['title']} lỗi: {reason}"
+        write_audit_safe(
+            self.db,
+            action,
+            message,
+            actor_type="worker",
+            actor_name=task.get("worker_name") or "worker",
+            result=outcome,
+            error_code=task.get("close_code"),
+            detail=detail,
+            **info["audit"],
         )
 
     def publish_task(self, task: dict[str, Any]) -> None:
@@ -286,6 +448,11 @@ class PipelineStore:
 
         Task đã kết thúc (huỷ / bị batch đánh lỗi / xong) -> bỏ qua báo cáo muộn, không "sống lại".
         """
+        # Dữ liệu không vừa cột thì UPDATE lỗi, task kẹt ở "processing" dù worker đã xong
+        stage_message = _strip_nul(stage_message)
+        stage_message = stage_message[:MAX_STAGE_MESSAGE] if stage_message else stage_message
+        error_message = _strip_nul(error_message)
+        worker_name = worker_name[:MAX_WORKER_NAME] if worker_name else worker_name
         tk = self.t["pipeline_tasks"]
         task = _dict(
             self.db.execute(select(tk).where(tk.c.task_id == task_id).with_for_update())
@@ -323,6 +490,14 @@ class PipelineStore:
         old_status = task["status"]
         new_status = status or old_status
         values: dict[str, Any] = {"last_heartbeat_at": now, "progress": progress}
+        if (
+            progress != task["progress"]
+            or new_status != old_status
+            or (stage_message is not None and stage_message != task.get("stage_message"))
+        ):
+            # Có tiến triển thật -> bỏ cảnh báo "có thể đang kẹt" của BT-04
+            values["progress_changed_at"] = now
+            values["stuck_detected_at"] = None
         attempt = task.get("attempt") or 0
         if old_status == "pending" and new_status != "pending":
             values["attempt"] = max(attempt, 0) + 1  # worker nhận task lần đầu
@@ -356,6 +531,11 @@ class PipelineStore:
                 values["started_at"] = now
             elif status in TERMINAL_STATUSES and not task.get("finished_at"):
                 values["finished_at"] = now
+            if status in TERMINAL_STATUSES:
+                values["closed_by"] = "worker"
+                if status != "completed":
+                    values["close_code"] = "WORKER_ERROR"
+                    values["closed_reason"] = error_message or stage_message
         if result is not None:
             values["result"] = result
         if error_message is not None:
@@ -372,6 +552,12 @@ class PipelineStore:
                 message=error_message or stage_message,
                 worker_name=worker,
             )
+        if task["status"] in TERMINAL_STATUSES:
+            # Cùng transaction: báo lại lần 2 bị coi là báo muộn nên không còn dịp trả chapter
+            self.release_chapter(task, commit=False)
+            # stage_message cũ là câu tiến độ ("Đang chờ..."), không phải lý do lỗi
+            reason = {"stage_message": stage_message or error_message}
+            self._audit_finished(task | reason, result, error_message)
         self.db.commit()
 
         if task["status"] != old_status:
@@ -390,10 +576,53 @@ class PipelineStore:
                 task.get("stage_message"),
                 f" error={task['error_message']}" if task.get("error_message") else "",
             )
-        if task["status"] in TERMINAL_STATUSES:
-            self.release_chapter(task)
         self.publish_task(task)
         return task
+
+    def touch_heartbeat(self, task_id: str, worker_name: str) -> bool:
+        """Worker báo "còn sống", không đổi %. Chỉ tính khi chính worker này đang giữ task."""
+        tk = self.t["pipeline_tasks"]
+        result = self.db.execute(
+            update(tk)
+            .where(
+                tk.c.task_id == task_id,
+                tk.c.status == "processing",
+                tk.c.worker_name == worker_name,
+            )
+            .values(last_heartbeat_at=_now())
+        )
+        self.db.commit()
+        return result.rowcount > 0
+
+    # ================================================================== thông số file
+
+    def _register_panel_files(
+        self, chapter: dict[str, Any], files: Sequence[tuple[str, bytes]]
+    ) -> None:
+        """Ghi thông số ảnh panel vừa lưu [(mã file, nội dung)]. Lỗi chỉ ghi log: BT-01 bổ sung."""
+        rows = []
+        for ref, content in files:
+            mime = sniff_mime(content)
+            width, height = image_size(content)
+            rows.append(
+                {
+                    "project_id": chapter["project_id"],
+                    "chapter_id": chapter["id"],
+                    "storage_ref": ref,
+                    "media_type": media_type_of(mime),
+                    "role": "panel",
+                    "mime_type": mime,
+                    "size_bytes": len(content),
+                    "width": width,
+                    "height": height,
+                }
+            )
+        try:
+            register_files(self.db, self.t["material_files"], rows)
+            self.db.commit()
+        except Exception as exc:  # noqa: BLE001
+            self.db.rollback()
+            logger.warning("Không ghi được thông số %d ảnh panel: %s", len(rows), exc)
 
     # ================================================================== trang
 
@@ -498,11 +727,19 @@ class PipelineStore:
         chapter_id: int,
         panels: Sequence[dict[str, Any]],
         preserve_page_ids: Sequence[int] | None = None,
+        *,
+        trash_later: list[str] | None = None,
     ) -> list[dict[str, Any]]:
         """Thay panel của chapter bằng bộ mới từ worker. preserve_page_ids: trang KHÔNG đụng
-        tới (trang cắt lỗi / không nằm trong lần cắt lại) -> giữ panel + lời thoại cũ."""
+        tới (trang cắt lỗi / không nằm trong lần cắt lại) -> giữ panel + lời thoại cũ.
+
+        trash_later: truyền list thì ảnh panel cũ KHÔNG bỏ vào `_trash` ngay mà thêm vào list
+        (worker báo hoàn thành trước rồi mới dọn, người dùng không phải chờ)."""
         chapter = self.active_chapter(chapter_id, lock=True)
-        pn, c = self.t["chapter_panels"], self.t["chapters"]
+        pn, c, pg = self.t["chapter_panels"], self.t["chapters"], self.t["chapter_pages"]
+        page_ids = set(self.db.scalars(select(pg.c.id).where(pg.c.chapter_id == chapter_id)))
+        if not {p["chapter_page_id"] for p in panels} <= page_ids:
+            raise DataInvalidError("invalid_page_ids", "Có khung thuộc trang ngoài chapter này")
         keep_pages = set(preserve_page_ids or [])
         replaced = [
             p["image_path"]
@@ -521,7 +758,11 @@ class PipelineStore:
         self.db.commit()
         result = self._panels_of_chapter(chapter_id)
         self.db.commit()
-        self._trash_unused(replaced, [p["image_path"] for p in result], "panel_replaced")
+        if trash_later is not None:
+            keep = {p["image_path"] for p in result if p["image_path"]}
+            trash_later.extend(r for r in replaced if r and r not in keep)
+        else:
+            self._trash_unused(replaced, [p["image_path"] for p in result], "panel_replaced")
         return result
 
     def save_single_page_panels(
@@ -573,18 +814,26 @@ class PipelineStore:
             name, content = files[i]
             refs[i] = self.storage.save(content, name, sniff_mime(content), folder)
 
-        with concurrent.futures.ThreadPoolExecutor(max_workers=min(8, len(files))) as pool:
-            for fut in [pool.submit(_save, i) for i in range(len(files))]:
-                try:
-                    fut.result()
-                except Exception as exc:  # noqa: BLE001 - gom lỗi rồi báo 1 lần
-                    errors.append(exc)
+        pool = _drive_upload_pool()
+        # copy_context: dòng log của luồng upload vẫn mang mã task
+        futures = [pool.submit(contextvars.copy_context().run, _save, i) for i in range(len(files))]
+        for fut in futures:
+            try:
+                fut.result()
+            except Exception as exc:  # noqa: BLE001 - gom lỗi rồi báo 1 lần
+                errors.append(exc)
         if errors:
             self.trash_files(refs, "save_failed")
             raise errors[0]
-        return [r for r in refs if r]
+        saved = [r for r in refs if r]
+        self._register_panel_files(
+            chapter, [(r, content) for r, (_, content) in zip(saved, files, strict=True)]
+        )
+        return saved
 
-    def discard_files(self, chapter_id: int, refs: Sequence[str]) -> int:
+    def discard_files(
+        self, chapter_id: int, refs: Sequence[str], reason: str = "worker_discard"
+    ) -> int:
         """Bỏ ảnh đã lưu nhưng không dùng (task lỗi / huỷ) vào `_trash`; ảnh đang dùng giữ.
 
         Chạy được cả khi chapter đã bị xoá (để dọn ảnh thừa)."""
@@ -597,7 +846,7 @@ class PipelineStore:
         ) | set(self.db.scalars(select(pg.c.file_path).where(pg.c.file_path.in_(refs))).all())
         self.db.commit()
         unused = [r for r in refs if r not in in_use]
-        self.trash_files(unused, "worker_discard")
+        self.trash_files(unused, reason)
         return len(unused)
 
     def read_panel_file(
@@ -657,6 +906,7 @@ class PipelineStore:
             return crop.content, crop.mime_type
         self.db.execute(update(pn).where(pn.c.id == panel_id).values(image_path=ref))
         self.db.commit()
+        self._register_panel_files(chapter, [(ref, crop.content)])
         return crop.content, crop.mime_type
 
     def set_panel_ocr_statuses(self, chapter_id: int, items: Sequence[dict[str, Any]]) -> None:

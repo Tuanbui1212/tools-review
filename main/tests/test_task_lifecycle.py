@@ -60,32 +60,6 @@ def _task(db: Session, project: Project, chapter: Chapter, task_id: str, status:
     return t
 
 
-def test_sweeper_marks_only_stale_tasks(db_session: Session, setup, monkeypatch) -> None:
-    _, project, chapter = setup
-    monkeypatch.setattr(PipelineTaskService, "_publish_event", lambda self, t: None)
-    _task(db_session, project, chapter, "run-stale", "processing", 11)
-    _task(db_session, project, chapter, "run-fresh", "processing", 2)
-    _task(db_session, project, chapter, "wait-stale", "pending", 31)
-    _task(db_session, project, chapter, "wait-fresh", "pending", 20)
-    _task(db_session, project, chapter, "done-old", "completed", 500)
-
-    assert PipelineTaskService(db_session).sweep_stale_tasks() == 2
-
-    status = {t.task_id: t.status for t in db_session.query(PipelineTask).all()}
-    assert status == {
-        "run-stale": "error",
-        "run-fresh": "processing",
-        "wait-stale": "error",
-        "wait-fresh": "pending",
-        "done-old": "completed",
-    }
-    stale = db_session.query(PipelineTask).filter_by(task_id="run-stale").one()
-    assert "Mất liên lạc" in stale.stage_message and stale.finished_at is not None
-    # Chapter không còn kẹt ở "processing"
-    db_session.refresh(chapter)
-    assert chapter.status == "ready"
-
-
 def test_cancel_task_and_ignore_late_worker_reports(
     client: TestClient, db_session: Session, setup, login, monkeypatch
 ) -> None:
@@ -98,6 +72,7 @@ def test_cancel_task_and_ignore_late_worker_reports(
     res = client.post("/api/v1/tasks/to-cancel/cancel", headers=h)
     assert res.status_code == 200, res.text
     assert res.json()["status"] == "cancelled"
+    assert (res.json()["closed_by"], res.json()["close_code"]) == ("user", "USER_CANCELLED")
     assert revoked == ["to-cancel"]
 
     # Worker đang dừng báo muộn -> không được ghi đè trạng thái đã huỷ
@@ -133,3 +108,4 @@ def test_dispatch_failure_marks_task_error(db_session: Session, setup, monkeypat
     task = db_session.query(PipelineTask).one()
     assert task.status == "error"
     assert "Redis" in task.error_message
+    assert (task.closed_by, task.close_code) == ("main", "DISPATCH_FAILED")

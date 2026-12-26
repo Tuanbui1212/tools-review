@@ -7,13 +7,15 @@
 | Port | Service | Chạy ở | Folder | Dùng để |
 |---|---|---|---|---|
 | **8000** | `api` — Main API (FastAPI) | Main server | `main/` | API cho Web và App. Swagger: `/docs`, ReDoc: `/redoc`, health: `/api/health` |
+| **8080** | `api` — Main API (cùng container với 8000) | Main server, chỉ `127.0.0.1` | `main/` | Google chuyển về sau khi admin liên kết Drive (D079) |
 | **5432** | `postgres` — PostgreSQL 17 + pgvector | Main server | `main/` | Database chính (`crt`). Test dùng database `crt_test` trên cùng port |
 | **6379** | `redis` — Redis 7.4 | Main server | `main/` | Hàng đợi task (Celery broker), kết quả task |
 | **9000** | `minio` — kho file, API S3 | Main server | `main/` | Lưu file dùng chung (ảnh, audio, video) ⚠️ |
 | **9001** | `minio` — trang quản trị | Main server | `main/` | Xem / quản lý file bằng trình duyệt ⚠️ |
-| **8100** | `worker-api` — Worker API (FastAPI) | Worker server | `worker-io/`, `worker-media/` | Health của worker. Swagger: `/docs` |
+| **8101** | `worker-io-api` — Worker IO API | Worker server | `worker-io/` | Health worker IO (mới là khung). Celery: `worker-io` (`io_queue`) |
 | **8102** | `worker-ocr-api` — Worker OCR API | Worker server (GPU) | `worker-ocr/` | Health worker OCR lời thoại (M06). Celery: `worker-ocr` (`ocr_fast_queue`, `ocr_queue`, `OCR_CONCURRENCY` process, D078) |
 | **8103** | `worker-panel-api` — Worker Panel API | Worker server (CPU) | `worker-panel/` | Health worker cắt khung (M05). Celery: `worker-panel` (`panel_queue`, `panel_fast_queue`) |
+| **8104** | `worker-media-api` — Worker Media API | Worker server | `worker-media/` | Health worker Media (mới là khung). Celery: `worker-media` (`media_queue`) |
 | **5555** | `flower` — Flower | Worker server | `worker/` | Theo dõi job Celery |
 | — | `celery-worker`, `celery-beat` | Worker server | `worker/` | Không mở port; nhận task qua Redis (6379) |
 | **3000** | Web (Vite dev server) | Máy dev | `client/web/` | Giao diện Web quản lý |
@@ -46,7 +48,7 @@ Worker server: celery-worker ──► 6379 Redis (nhận task)
 |---|---|
 | 443 (HTTPS) → 8000 | **Có**, qua reverse proxy (nginx) |
 | 5432, 6379, 9000 | **Không**. Chỉ mở cho Worker server (mạng nội bộ / VPN / firewall theo IP) |
-| 9001, 5555, 8100 | **Không**. Chỉ admin truy cập qua mạng nội bộ / VPN |
+| 9001, 5555, 8101–8104 | **Không**. Chỉ admin truy cập qua mạng nội bộ / VPN |
 
 ## Đổi port
 

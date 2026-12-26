@@ -23,8 +23,11 @@ def _project_with_chapter(db: Session, owner: User, name: str = "P") -> tuple[Pr
     return project, chapter
 
 
-def test_internal_api_requires_token(client: TestClient) -> None:
-    url = "/api/v1/internal/projects/1/glossary"
+def test_internal_api_requires_token(
+    client: TestClient, db_session: Session, make_user: Callable[..., User]
+) -> None:
+    project, _ = _project_with_chapter(db_session, make_user("owner"))
+    url = f"/api/v1/internal/projects/{project.id}/glossary"
     assert client.get(url).status_code == 401
     assert client.get(url, headers={"X-Internal-Token": "sai-khoa"}).status_code == 401
     res = client.patch("/api/v1/internal/tasks/khong-ton-tai/progress", json={"progress": 1})

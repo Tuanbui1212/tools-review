@@ -2,8 +2,9 @@ from collections.abc import Sequence
 
 from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm.exc import StaleDataError
 
-from app.core.errors import ConflictError
+from app.core.errors import ConflictError, NotFoundError
 from app.models.project_glossary import ProjectGlossary
 from app.repositories.base import BaseRepository
 
@@ -66,6 +67,9 @@ class ProjectGlossaryRepository(BaseRepository[ProjectGlossary]):
             raise ConflictError(
                 "glossary_term_exists", "Từ gốc này đã có trong từ điển của dự án"
             ) from exc
+        except StaleDataError as exc:  # người khác vừa xoá mục này
+            self.db.rollback()
+            raise NotFoundError("glossary_not_found", "Không tìm thấy mục từ điển") from exc
 
     def delete(self, glossary: ProjectGlossary) -> None:
         self.db.delete(glossary)

@@ -1,6 +1,6 @@
 # Main server: API + hạ tầng dùng chung (PostgreSQL, Redis, MinIO).
 # Worker là service riêng, chạy ở server khác: xem ../worker-*/docker-compose.yml (D045).
-# Batch dọn dẹp (task kẹt, _trash Drive, file mồ côi) là process riêng: ../batch/ (D074).
+# Batch dọn dẹp (task kẹt, _trash Drive, nhật ký cũ) là process riêng: ../batch/ (D074).
 name: crt-main
 
 services:
@@ -99,6 +99,9 @@ services:
       GOOGLE_DRIVE_ROOT_FOLDER_ID: ${GOOGLE_DRIVE_ROOT_FOLDER_ID}
     ports:
       - "8000:8000"
+      # Google chuyển về đây khi admin liên kết Drive (D079, GOOGLE_OAUTH_REDIRECT_URI).
+      # Chỉ mở cho trình duyệt trên chính máy này.
+      - "127.0.0.1:8080:8000"
     volumes:
       - ./app:/srv/main/app
       - ../shared/crt_shared:/srv/shared/crt_shared

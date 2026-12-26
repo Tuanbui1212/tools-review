@@ -10,6 +10,15 @@ from app.repositories.base import BaseRepository
 class ProjectInvitationRepository(BaseRepository[ProjectInvitation]):
     model = ProjectInvitation
 
+    def lock(self, invitation_id: int) -> ProjectInvitation | None:
+        """Khoá và đọc lại lời mời. Phải khoá dự án trước (thứ tự khoá: xem BaseRepository)."""
+        return self.db.scalar(
+            select(ProjectInvitation)
+            .where(ProjectInvitation.id == invitation_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+
     def get_with_details(self, invitation_id: int) -> ProjectInvitation | None:
         stmt = (
             select(ProjectInvitation)

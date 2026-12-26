@@ -22,6 +22,7 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session, sessionmaker
 
+from crt_shared.drive_credentials import database_loader
 from crt_shared.file_storage import FileStorage, build_storage
 from crt_shared.pipeline_store import PipelineStore, redis_publisher
 
@@ -74,6 +75,7 @@ class WorkerResources:
             refresh_token=c.google_drive_refresh_token,
             root_folder_id=c.google_drive_root_folder_id,
             cache_mb=c.media_cache_mb,
+            credential_loader=database_loader(lambda: self.engine, c.google_drive_client_secret),
         )
 
     @cached_property
@@ -177,6 +179,11 @@ class DataClient:
         )
         return False
 
+    def heartbeat(self, task_id: str) -> bool:
+        """Báo "còn sống" cho BT-04 (luồng nền mỗi phút, không đổi % tiến độ)."""
+        with self._store() as store:
+            return store.touch_heartbeat(task_id, self.identity())
+
     def get_task_status(self, task_id: str) -> str | None:
         """Trạng thái task (pending/processing/completed/error/cancelled/"missing").
         None nếu không đọc được DB."""
@@ -220,13 +227,17 @@ class DataClient:
             lambda s: s.save_panel_images(chapter_id, page_id, images),
         )
 
-    def discard_files(self, chapter_id: int, refs: list[str]) -> None:
-        """Bỏ ảnh đã lưu mà không dùng (task lỗi / huỷ) vào _trash. Lỗi chỉ ghi log."""
+    def discard_files(
+        self, chapter_id: int, refs: list[str], reason: str = "worker_discard"
+    ) -> None:
+        """Bỏ ảnh đã lưu mà không dùng (task lỗi / huỷ / ảnh panel cũ) vào _trash.
+
+        Ảnh còn đang dùng trong DB thì giữ. Lỗi chỉ ghi log."""
         if not refs:
             return
         try:
             with self._store() as store:
-                count = store.discard_files(chapter_id, refs)
+                count = store.discard_files(chapter_id, refs, reason)
             logger.info("Đã bỏ %d / %d ảnh không dùng vào _trash", count, len(refs))
         except Exception as exc:  # noqa: BLE001
             logger.warning("Không bỏ được %d ảnh không dùng: %s", len(refs), exc)
@@ -236,10 +247,15 @@ class DataClient:
         chapter_id: int,
         panels: list[dict[str, Any]],
         preserve_page_ids: list[int] | None = None,
+        *,
+        trash_later: list[str] | None = None,
     ) -> list[dict[str, Any]]:
+        """trash_later: nhận list ảnh panel cũ để worker tự bỏ vào _trash SAU khi báo xong."""
         return self._timed(
             f"Lưu {len(panels)} panel chapter={chapter_id}",
-            lambda s: s.save_panels_batch(chapter_id, panels, preserve_page_ids),
+            lambda s: s.save_panels_batch(
+                chapter_id, panels, preserve_page_ids, trash_later=trash_later
+            ),
         )
 
     def save_single_page_panels(

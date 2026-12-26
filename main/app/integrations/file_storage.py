@@ -6,6 +6,7 @@ module này chỉ tạo kho theo cấu hình của Main và giữ các tên cũ 
 
 from functools import lru_cache
 
+from crt_shared.drive_credentials import database_loader
 from crt_shared.errors import FileMissingError, StorageUnavailableError
 from crt_shared.file_storage import (
     PANEL_FOLDER_NAME,
@@ -38,6 +39,12 @@ __all__ = [
 ]
 
 
+def _engine():
+    from app.db.session import engine
+
+    return engine
+
+
 @lru_cache
 def get_file_storage() -> FileStorage:
     s = get_settings()
@@ -49,4 +56,5 @@ def get_file_storage() -> FileStorage:
         refresh_token=s.google_drive_refresh_token,
         root_folder_id=s.google_drive_root_folder_id,
         cache_mb=s.media_cache_mb,
+        credential_loader=database_loader(_engine, s.google_drive_client_secret),
     )

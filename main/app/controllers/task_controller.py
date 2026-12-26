@@ -7,8 +7,10 @@ from typing import Annotated
 
 import redis.asyncio as aioredis
 from fastapi import APIRouter, Depends, Query, WebSocket, WebSocketDisconnect, status
+from sqlalchemy.exc import DataError
 from sqlalchemy.orm import Session
 
+from app.core.audit import audit_note
 from app.core.config import get_settings
 from app.core.dependencies import CurrentUser, DbSession, get_pipeline_task_service
 from app.core.errors import AppError, NotFoundError, UnauthorizedError
@@ -22,7 +24,7 @@ from app.schemas.pipeline_task import (
     PipelineTaskRead,
 )
 from app.services.pipeline_task_service import PipelineTaskService
-from app.services.project_access import ProjectAccess
+from app.services.project_access import TASK_LABELS, ProjectAccess
 
 logger = logging.getLogger("crt.ws")
 
@@ -62,6 +64,15 @@ def cancel_task(
 ) -> PipelineTaskRead:
     """Huỷ tác vụ đang chờ / đang chạy / bị treo (cần quyền sửa dự án)."""
     task = _get_visible_task(task_id, actor, service, db)
+    audit_note(
+        message=(
+            "Huỷ {target} của {chapter}{of_project}" if task.chapter else "Huỷ {target}{of_project}"
+        ),
+        target_name=f"Tác vụ {TASK_LABELS.get(task.task_type, task.task_type)}",
+        chapter=task.chapter,
+        old_status=task.status,
+        progress=task.progress,
+    )
     ProjectAccess(db).project_for_edit(actor, task.project_id, allow_archived=True)
     return PipelineTaskRead.model_validate(service.cancel_task(task, actor))
 
@@ -253,6 +264,9 @@ async def _guarded_ws(
         ident = await asyncio.to_thread(_authorize_ws, websocket, token, check)
     except AppError as exc:
         await websocket.close(code=status.WS_1008_POLICY_VIOLATION, reason=exc.code)
+        return
+    except DataError:  # mã vượt BIGINT, ký tự NUL
+        await websocket.close(code=status.WS_1008_POLICY_VIOLATION, reason="validation_error")
         return
     await websocket.accept()
     await _relay_channel(

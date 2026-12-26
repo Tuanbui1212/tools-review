@@ -25,6 +25,8 @@ Quản lý các bộ truyện (Project) trong hệ thống, phân quyền vai tr
 - Gửi lời mời tham gia project tới user khác qua username hoặc email.
 - Người nhận có thể Chấp nhận (`accepted`) $\rightarrow$ trở thành member, hoặc Từ chối (`declined`).
 - Owner có quyền thu hồi lời mời (`revoked`) hoặc xoá member khỏi project. Không thể xoá owner duy nhất.
+- Chỉ thu hồi được lời mời còn `pending`. Sau khi thu hồi, người được mời không còn thấy lời mời và không nhận được nữa; có thể mời lại. Nhận và thu hồi cùng lúc thì chỉ một bên thành công (D086).
+- Khi tìm người để mời, chỉ Admin thấy email và vai trò hệ thống. Người khác chỉ thấy username, họ tên, và chỉ tìm theo email được khi gõ đầy đủ địa chỉ (D086).
 
 ### 2.3. Ma trận Quyền xem dự án
 
@@ -94,6 +96,9 @@ Quản lý các bộ truyện (Project) trong hệ thống, phân quyền vai tr
 | `POST` | `/api/v1/projects/{id}/restore` | Khôi phục project đã lưu trữ (D061) | Owner hoặc Admin/Root quản lý |
 | `GET` | `/api/v1/projects/{id}/members` | Danh sách thành viên trong project | Thành viên project |
 | `POST` | `/api/v1/projects/{id}/invitations` | Mời thành viên mới tham gia | Owner hoặc Admin |
+| `GET` | `/api/v1/projects/{id}/candidates` | Tìm người để mời; `email`, `system_role` là `null` nếu không phải Admin (D086) | Owner hoặc Admin/Root quản lý |
+| `GET` | `/api/v1/projects/{id}/invitations` | Lời mời đang chờ phản hồi | Owner hoặc Admin/Root quản lý |
+| `DELETE` | `/api/v1/projects/{id}/invitations/{invitation_id}` | Thu hồi lời mời. 204; 400 `invitation_not_pending`; 404 `invitation_not_found`; 409 `project_archived` | Owner hoặc Admin/Root quản lý |
 | `DELETE` | `/api/v1/projects/{id}/members/{user_id}` | Xoá thành viên khỏi project | Owner hoặc Admin |
 | `GET` | `/api/v1/invitations/me` | Xem danh sách lời mời gửi tới bản thân | Đã đăng nhập |
 | `POST` | `/api/v1/invitations/{id}/respond` | Chấp nhận hoặc từ chối lời mời | Người được mời |

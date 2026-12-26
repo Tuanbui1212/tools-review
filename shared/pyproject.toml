@@ -10,6 +10,7 @@ dependencies = [
     "pillow>=11.0,<12",
     "google-api-python-client>=2.100",
     "google-auth>=2.20",
+    "cryptography>=42",
     "requests>=2.31",
 ]
 

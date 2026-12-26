@@ -18,5 +18,5 @@ COPY worker-media/pyproject.toml ./
 COPY worker-media/app ./app
 RUN pip install --no-cache-dir -e .
 
-EXPOSE 8103
+EXPOSE 8104
 CMD ["celery", "-A", "app.tasks.celery_app", "worker", "-Q", "media_queue", "-c", "1", "-n", "worker_media@%h", "-l", "info"]

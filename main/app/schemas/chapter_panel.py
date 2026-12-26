@@ -2,29 +2,42 @@ from datetime import datetime
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.schemas.chapter import NO_NUL
+from app.schemas.dialogue import Length, Offset, Order, Point
+
 
 class ChapterPanelBase(BaseModel):
-    bbox_x: int = Field(ge=0, description="Toạ độ X góc trên bên trái")
-    bbox_y: int = Field(ge=0, description="Toạ độ Y góc trên bên trái")
-    bbox_width: int = Field(gt=0, description="Chiều rộng khung")
-    bbox_height: int = Field(gt=0, description="Chiều cao khung")
+    bbox_x: Offset = Field(description="Toạ độ X góc trên bên trái")
+    bbox_y: Offset = Field(description="Toạ độ Y góc trên bên trái")
+    bbox_width: Length = Field(description="Chiều rộng khung")
+    bbox_height: Length = Field(description="Chiều cao khung")
     is_full_page: bool = False
-    source: str = "ai"
-    polygon_points: list[list[int]] | None = Field(
+    source: str = Field(default="ai", max_length=32, pattern=NO_NUL)
+    polygon_points: list[Point] | None = Field(
         default=None, description="Danh sách các điểm đỉnh đa giác [[x1, y1], [x2, y2], ...]"
     )
 
 
 class ChapterPanelCreate(ChapterPanelBase):
     chapter_page_id: int
-    panel_number: int = Field(ge=1)
-    panel_index_in_page: int = Field(ge=1)
-    image_path: str | None = None
-    google_drive_file_id: str | None = None
+    panel_number: Order
+    panel_index_in_page: Order
+    image_path: str | None = Field(default=None, pattern=NO_NUL)
+    google_drive_file_id: str | None = Field(default=None, max_length=128, pattern=NO_NUL)
 
 
-class ChapterPanelRead(ChapterPanelBase):
+class ChapterPanelRead(BaseModel):
+    """Không kiểm tra lại giới hạn: 1 dòng cũ sai không được làm lỗi cả danh sách."""
+
     model_config = ConfigDict(from_attributes=True)
+
+    bbox_x: int
+    bbox_y: int
+    bbox_width: int
+    bbox_height: int
+    is_full_page: bool = False
+    source: str = "ai"
+    polygon_points: list[list[int]] | None = None
 
     ocr_status: str | None = None
     ocr_error: str | None = None
@@ -43,15 +56,15 @@ class ChapterPanelRead(ChapterPanelBase):
 
 class PagePanelItem(BaseModel):
     id: int | None = None
-    panel_index_in_page: int = Field(ge=1)
-    bbox_x: int = Field(ge=0)
-    bbox_y: int = Field(ge=0)
-    bbox_width: int = Field(gt=0)
-    bbox_height: int = Field(gt=0)
+    panel_index_in_page: Order
+    bbox_x: Offset
+    bbox_y: Offset
+    bbox_width: Length
+    bbox_height: Length
     is_full_page: bool = False
     source: str = "manual"
     image_path: str | None = None
-    polygon_points: list[list[int]] | None = None
+    polygon_points: list[Point] | None = None
 
 
 class PagePanelsUpdate(BaseModel):

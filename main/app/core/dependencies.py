@@ -8,6 +8,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.core.audit import audit_actor
 from app.core.errors import ForbiddenError, NotFoundError, UnauthorizedError
 from app.core.logging_setup import bind_user
 from app.core.media_url import verify_media_signature
@@ -16,6 +17,7 @@ from app.db.session import get_db
 from app.models.chapter import Chapter
 from app.models.project import Project
 from app.models.user import User
+from app.repositories.audit_log_repository import AuditLogRepository
 from app.repositories.chapter_page_repository import ChapterPageRepository
 from app.repositories.chapter_panel_repository import ChapterPanelRepository
 from app.repositories.chapter_repository import ChapterRepository
@@ -28,6 +30,7 @@ from app.repositories.refresh_token_repository import RefreshTokenRepository
 from app.repositories.system_repository import SystemRepository
 from app.repositories.user_repository import UserRepository
 from app.schemas.common import MAX_PAGE_SIZE, PageParams
+from app.services.audit_log_service import AuditLogService
 from app.services.auth_service import AuthService
 from app.services.chapter_panel_service import ChapterPanelService
 from app.services.chapter_service import ChapterService
@@ -36,6 +39,7 @@ from app.services.panel_dialogue_service import PanelDialogueService
 from app.services.pipeline_task_service import PipelineTaskService
 from app.services.project_glossary_service import ProjectGlossaryService
 from app.services.project_service import ProjectService
+from app.services.storage_connection_service import StorageConnectionService
 from app.services.user_service import UserService
 
 DbSession = Annotated[Session, Depends(get_db)]
@@ -67,6 +71,7 @@ def get_current_user(
     if credentials is None:
         raise UnauthorizedError("not_authenticated", "Chưa đăng nhập")
     claims = decode_access_token(credentials.credentials)
+    audit_actor(user_id=claims.user_id, client=claims.client)
     user = UserRepository(db).get(claims.user_id)
     # Kiểm tra mỗi request: user bị khoá thì access token còn hạn cũng bị từ chối.
     if user is None or user.status != "active":
@@ -76,6 +81,7 @@ def get_current_user(
             "session_replaced", "Phiên đăng nhập đã kết thúc hoặc tài khoản đăng nhập ở nơi khác"
         )
     bind_user(user)  # các dòng log của request này ghi kèm user=<id>(<username>)
+    audit_actor(user)
     return user
 
 
@@ -125,6 +131,14 @@ def get_page_params(
     page_size: Annotated[int, Query(ge=1, description=f"Tối đa {MAX_PAGE_SIZE}")] = 20,
 ) -> PageParams:
     return PageParams(page=page, page_size=min(page_size, MAX_PAGE_SIZE))
+
+
+def get_audit_log_service(db: DbSession) -> AuditLogService:
+    return AuditLogService(AuditLogRepository(db))
+
+
+def get_storage_connection_service(db: DbSession) -> StorageConnectionService:
+    return StorageConnectionService(db)
 
 
 def get_health_service(db: DbSession) -> HealthService:

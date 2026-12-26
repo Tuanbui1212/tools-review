@@ -3,6 +3,7 @@ from collections.abc import Sequence
 from crt_shared.pipeline_store import PipelineStore
 from sqlalchemy.orm import Session
 
+from app.core.audit import audit_note
 from app.core.errors import BadRequestError, NotFoundError
 from app.integrations.file_storage import get_file_storage
 from app.integrations.queues import OCR_FAST_QUEUE, OCR_QUEUE, PANEL_FAST_QUEUE
@@ -92,6 +93,14 @@ class PanelDialogueService:
             if not set(panel_ids) <= {p.id for p in panels}:
                 raise BadRequestError("invalid_panel_ids", "Có khung không thuộc chapter này")
             panels = [p for p in panels if p.id in set(panel_ids)]
+        audit_note(
+            message=(
+                "Quét lời thoại {panels} khung được chọn của {target}{of_project}"
+                if panel_ids
+                else "Quét lời thoại {target} ({panels} khung){of_project}"
+            ),
+            panels=len(panels),
+        )
 
         ocr_engine = req.ocr_engine if req else "auto"
         detect_sfx = req.detect_sfx if req else False
@@ -145,6 +154,11 @@ class PanelDialogueService:
         panel = self.panel_repo.get_by_id(panel_id)
         if not panel or panel.chapter_id != chapter_id:
             raise NotFoundError("panel_not_found", "Không tìm thấy panel trong chapter")
+        audit_note(
+            target_name=f"Khung {panel.panel_number}",
+            dialogues_before=len(self.dialogue_repo.list_by_panel(panel_id)),
+            dialogues_after=len(data.dialogues),
+        )
 
         return self.dialogue_repo.replace_panel_dialogues(
             chapter_id=chapter_id,
@@ -159,6 +173,13 @@ class PanelDialogueService:
         dialogue = self.dialogue_repo.get_by_id(dialogue_id)
         if not dialogue or dialogue.chapter_id != chapter_id:
             raise NotFoundError("dialogue_not_found", "Không tìm thấy câu thoại")
+        # Số thứ tự câu chỉ tính trong 1 khung: ghi kèm số khung để biết là câu nào
+        panel = self.panel_repo.get_by_id(dialogue.chapter_panel_id)
+        audit_note(
+            target_name=f"Câu thoại {dialogue.dialogue_order}",
+            panel_id=dialogue.chapter_panel_id,
+            panel_number=panel.panel_number if panel else None,
+        )
         self.dialogue_repo.delete(dialogue)
 
     def _store(self) -> PipelineStore:
@@ -190,6 +211,7 @@ class PanelDialogueService:
         page = self.page_repo.get_by_id(page_id)
         if not page or page.chapter_id != chapter_id:
             raise NotFoundError("page_not_found", "Không tìm thấy trang")
+        audit_note(target_name=f"Trang {page.page_number}")
         # Kiểm tra chapter rảnh rồi nhả khoá ngay (worker cần ghi vào chapter khi Main đang chờ)
         lock_idle_chapter(self.db, chapter)
         self.db.commit()
@@ -236,7 +258,12 @@ class PanelDialogueService:
             timeout=SYNC_TIMEOUT_S,
         )
 
-        return self.dialogue_repo.list_by_chapter(chapter_id)
+        dialogues = self.dialogue_repo.list_by_chapter(chapter_id)
+        audit_note(
+            panels=len(panels),
+            dialogues=sum(d.chapter_page_id == page_id for d in dialogues),
+        )
+        return dialogues
 
     def extract_single_panel_dialogues(
         self,
@@ -250,6 +277,7 @@ class PanelDialogueService:
         panel = self.panel_repo.get_by_id(panel_id)
         if not panel or panel.chapter_id != chapter_id:
             raise NotFoundError("panel_not_found", "Không tìm thấy khung tranh trong chapter")
+        audit_note(target_name=f"Khung {panel.panel_number}")
         lock_idle_chapter(self.db, chapter)
         self.db.commit()
 
@@ -272,7 +300,9 @@ class PanelDialogueService:
             timeout=SYNC_TIMEOUT_S,
         )
 
-        return self.dialogue_repo.list_by_panel(panel_id)
+        dialogues = self.dialogue_repo.list_by_panel(panel_id)
+        audit_note(dialogues=len(dialogues))
+        return dialogues
 
     @staticmethod
     def _to_entity(
@@ -334,6 +364,11 @@ class PanelDialogueService:
         panel = self.panel_repo.get_by_id(panel_id)
         if not panel or panel.chapter_id != chapter_id:
             raise NotFoundError("panel_not_found", "Không tìm thấy khung tranh trong chapter")
+        audit_note(target_name=f"Khung {panel.panel_number}")
+        if req.bbox_x >= panel.bbox_width or req.bbox_y >= panel.bbox_height:
+            raise BadRequestError(
+                "box_outside_panel", "Vùng cần đọc chữ nằm hoàn toàn ngoài khung tranh"
+            )
 
         res = self._run_sync(
             actor,

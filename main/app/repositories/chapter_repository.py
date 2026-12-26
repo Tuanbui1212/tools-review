@@ -55,11 +55,17 @@ class ChapterRepository(BaseRepository[Chapter]):
 
     def lock(self, chapter_id: int) -> Chapter | None:
         """Khoá dòng chapter (SELECT ... FOR UPDATE) tới hết transaction hiện tại."""
-        stmt = select(Chapter).where(Chapter.id == chapter_id).with_for_update()
+        stmt = (
+            select(Chapter)
+            .where(Chapter.id == chapter_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
         return self.db.scalar(stmt)
 
-    def soft_delete(self, chapter: Chapter) -> None:
+    def soft_delete(self, chapter: Chapter, deleted_by: int | None = None) -> None:
         """Xoá mềm: chỉ đánh dấu, giữ nguyên file ảnh để khôi phục được (D026)."""
         chapter.deleted_at = datetime.now(UTC)
+        chapter.deleted_by = deleted_by
         self.db.add(chapter)
         self.db.commit()

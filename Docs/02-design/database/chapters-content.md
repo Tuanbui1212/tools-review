@@ -21,19 +21,9 @@
 
 UQ: (`project_id`, `number`) với chapter chưa xoá.
 
-## `files`
+## `material_files`
 
-| Cột | Kiểu | Ghi chú |
-|---|---|---|
-| id | BIGINT | PK |
-| project_id | BIGINT | FK → projects, NN |
-| kind | TEXT | `page_image` / `audio` / `video` / `thumbnail` / `asset` |
-| storage_key | TEXT | NN; đường dẫn trong kho file trên server |
-| mime_type | TEXT | |
-| size_bytes | BIGINT | |
-| sha256 | TEXT | kiểm tra file nguyên vẹn khi tải lên/xuống |
-| uploaded_by | BIGINT | FK → users |
-| created_at | TIMESTAMPTZ | |
+Thay bảng `files` dự kiến ban đầu (D081). Đã có trong DB; cột và quy tắc: [batch.md mục 2](../architecture/batch.md).
 
 ## `pages`
 
@@ -42,7 +32,7 @@ UQ: (`project_id`, `number`) với chapter chưa xoá.
 | id | BIGINT | PK |
 | chapter_id | BIGINT | FK → chapters, NN |
 | page_index | INT | NN; thứ tự trang |
-| file_id | BIGINT | FK → files, NN |
+| file_id | BIGINT | FK → material_files, NN |
 | width, height | INT | |
 | phash | BIGINT | perceptual hash, dùng chống trùng ở S2 |
 | is_junk | BOOLEAN | trang quảng cáo / credit |

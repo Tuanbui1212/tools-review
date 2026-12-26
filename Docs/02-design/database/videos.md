@@ -10,7 +10,7 @@
 | segment_id | BIGINT | FK → script_segments, NN |
 | voice_id | TEXT | NN |
 | settings_hash | TEXT | NN; băm của text + giọng + setting; trùng thì dùng lại, không tạo lại |
-| file_id | BIGINT | FK → files; rỗng nếu chỉ lưu ở máy (D019: audio tuỳ chọn) |
+| file_id | BIGINT | FK → material_files; rỗng nếu chỉ lưu ở máy (D019: audio tuỳ chọn) |
 | duration_ms | INT | NN |
 | word_timestamps | JSONB | `[{word, start_ms, end_ms}]` |
 | stt_match_score | REAL | điểm so khớp speech-to-text với kịch bản |
@@ -40,7 +40,7 @@ UQ: (`chapter_id`, `version`). Lưu JSONB vì App mở và sửa nguyên khối 
 | timeline_id | BIGINT | FK → timelines, NN |
 | status | TEXT | `queued` / `running` / `done` / `failed` |
 | progress | REAL | 0–100, Web hiển thị |
-| output_file_id | BIGINT | FK → files |
+| output_file_id | BIGINT | FK → material_files |
 | duration_ms | INT | |
 | width, height, fps | INT | dùng để kiểm tra khi gộp |
 | qc_report | JSONB | kết quả S11 |
@@ -58,7 +58,7 @@ UQ: (`chapter_id`, `version`). Lưu JSONB vì App mở và sửa nguyên khối 
 | title | TEXT | NN, ví dụ "Tập 1: chapter 1–10" |
 | options | JSONB | intro/outro chung, thẻ tiêu đề, chuyển cảnh giữa chapter |
 | status | TEXT | `draft` / `rendering` / `waiting_review` / `done` / `outdated` |
-| output_file_id | BIGINT | FK → files |
+| output_file_id | BIGINT | FK → material_files |
 | chapter_markers | JSONB | `[{chapter_number, start_ms}]` |
 | qc_report | JSONB | |
 | created_by | BIGINT | FK → users |

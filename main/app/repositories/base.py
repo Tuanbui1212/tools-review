@@ -7,7 +7,15 @@ from app.db.base import Base
 
 
 class BaseRepository[ModelT: Base]:
-    """Truy cập DB cho một model. Repository không commit; service quyết định transaction."""
+    """Truy cập DB cho một model. Repository không commit; service quyết định transaction.
+
+    Thứ tự khoá dòng, để hai request không chờ vòng nhau (deadlock). Cần nhiều khoá thì lấy đúng
+    chiều này; các nhóm không bao giờ được khoá chung trong một transaction:
+    - projects -> project_invitations (Main), projects -> chapters (BT-02);
+    - pipeline_tasks -> chapters (huỷ task, worker báo tiến độ, BT-04). Chiều chapter -> task chỉ
+      được ĐỌC task hoặc thêm task mới, không khoá task đang có;
+    - users (nhiều admin thì theo id) -> refresh_tokens.
+    """
 
     model: type[ModelT]
 

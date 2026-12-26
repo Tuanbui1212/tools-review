@@ -21,6 +21,7 @@
 | **11** | Xuất bản & Kiểm định Video | [module-11-xuat-ban-va-kiem-dinh-video.md](module-11-xuat-ban-va-kiem-dinh-video.md) | Render FFmpeg (S10-S11), Kiểm định lỗi đen/lệch tiếng, **Gate C** | ⏳ Chờ làm |
 | **12** | Gộp các Tập thành Video dài | [module-12-gop-cac-tap-thanh-video-dai.md](module-12-gop-cac-tap-thanh-video-dai.md) | Nối nhiều chapter thành video tổng hợp, Thêm Intro, Outro, Watermark | ⏳ Chờ làm |
 | **13** | Bảng Theo dõi & Thống kê | [module-13-bang-theo-doi-va-thong-ke.md](module-13-bang-theo-doi-va-thong-ke.md) | Bảng tiến độ tổng thể, Báo cáo chi phí API token, Quản lý preset | ⏳ Chờ làm |
+| **14** | Nhật ký hoạt động | [module-14-nhat-ky-hoat-dong.md](module-14-nhat-ky-hoat-dong.md) | Một bảng ghi ai làm gì (người dùng, worker, batch), phân trang, lọc, chỉ admin xem | 🧪 Chờ nghiệm thu |
 
 ---
 

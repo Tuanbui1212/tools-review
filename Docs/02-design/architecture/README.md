@@ -18,3 +18,4 @@
 | [ai-providers.md](ai-providers.md) | Model AI chạy local / API trả phí |
 | [deployment.md](deployment.md) | Triển khai |
 | [ports.md](ports.md) | **Danh sách port** của mọi service |
+| [batch.md](batch.md) | **Batch BT-01…BT-04**: dung lượng, xoá vật lý, dọn nhật ký, task kẹt (REVIEW) |

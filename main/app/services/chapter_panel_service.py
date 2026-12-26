@@ -2,15 +2,18 @@ import logging
 import uuid
 from collections.abc import Sequence
 
+from crt_shared.material_files import media_type_of, register_files
 from crt_shared.panel_image import crop_panel, open_image
 from crt_shared.pipeline_store import PipelineStore
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.core.audit import audit_note
 from app.core.errors import BadRequestError, NotFoundError
 from app.integrations.queues import PANEL_FAST_QUEUE, PANEL_QUEUE
-from app.models.chapter import Chapter
+from app.models.chapter import Chapter, ChapterPage
 from app.models.chapter_panel import ChapterPanel
+from app.models.material_file import MaterialFile
 from app.models.panel_dialogue import PanelDialogue
 from app.models.pipeline_task import PipelineTask
 from app.models.project import Project
@@ -20,7 +23,12 @@ from app.repositories.chapter_panel_repository import ChapterPanelRepository
 from app.repositories.chapter_repository import ChapterRepository
 from app.repositories.project_member_repository import ProjectMemberRepository
 from app.repositories.project_repository import ProjectRepository
-from app.schemas.chapter_panel import ChapterPanelCreate, ItemStatus, PagePanelsUpdate
+from app.schemas.chapter_panel import (
+    ChapterPanelCreate,
+    ItemStatus,
+    PagePanelItem,
+    PagePanelsUpdate,
+)
 from app.services.image_ingest_service import ImageIngestService
 from app.services.pipeline_task_service import PipelineTaskService
 from app.services.project_access import ProjectAccess, lock_idle_chapter
@@ -79,6 +87,14 @@ class ChapterPanelService:
             if not set(page_ids) <= {p.id for p in pages}:
                 raise BadRequestError("invalid_page_ids", "Có trang không thuộc chapter này")
             pages = [p for p in pages if p.id in set(page_ids)]
+        audit_note(
+            message=(
+                "Quét khung {pages} trang được chọn của {target}{of_project}"
+                if page_ids
+                else "Quét khung {target} ({pages} trang){of_project}"
+            ),
+            pages=len(pages),
+        )
 
         # Khoá chapter + chặn chạy chồng (đang cắt khung / đang OCR) -> 409 chapter_busy
         lock_idle_chapter(self.db, chapter)
@@ -126,8 +142,16 @@ class ChapterPanelService:
         page = self.page_repo.get_by_id(page_id)
         if not page:
             raise NotFoundError("page_not_found", "Không tìm thấy trang")
+        audit_note(target_name=f"Trang {page.page_number}")
         chapter, _ = self._ensure_chapter_edit_access(actor, page.chapter_id)
         lock_idle_chapter(self.db, chapter)
+        # Trong lúc chờ khoá, người khác có thể đã xoá trang này
+        page = self.db.get(ChapterPage, page_id, populate_existing=True)
+        if page is None:
+            raise NotFoundError("page_not_found", "Không tìm thấy trang")
+        kept = [item.id for item in data.panels if item.id is not None]
+        if len(kept) != len(set(kept)):
+            raise BadRequestError("duplicate_panel_ids", "Có khung bị gửi lặp lại 2 lần")
         # Tên file riêng cho mỗi lần lưu: không ghi đè ảnh panel đang dùng
         save_tag = uuid.uuid4().hex[:8]
 
@@ -136,6 +160,7 @@ class ChapterPanelService:
         try:
             # Nằm trong try: ảnh trang mất / Drive lỗi vẫn lưu được toạ độ (không 500)
             full_img = open_image(self.ingest_service.read_file(page.file_path))
+            self._ensure_inside_page(data.panels, full_img.size)
             crops = [
                 crop_panel(
                     full_img,
@@ -152,6 +177,24 @@ class ChapterPanelService:
                 [
                     (f"p{page.page_number:03d}_m{save_tag}_{idx}{c.ext}", c.content, c.mime_type)
                     for idx, c in enumerate(crops, start=1)
+                ],
+            )
+            register_files(  # thông số file (D081), commit cùng panel bên dưới
+                self.db,
+                MaterialFile.__table__,
+                [
+                    {
+                        "project_id": chapter.project_id,
+                        "chapter_id": chapter.id,
+                        "storage_ref": ref,
+                        "media_type": media_type_of(crop.mime_type),
+                        "role": "panel",
+                        "mime_type": crop.mime_type,
+                        "size_bytes": len(crop.content),
+                        "width": crop.bbox_width,
+                        "height": crop.bbox_height,
+                    }
+                    for crop, ref in zip(crops, uploaded, strict=True)
                 ],
             )
             for item, crop, ref in zip(data.panels, crops, uploaded, strict=True):
@@ -171,6 +214,8 @@ class ChapterPanelService:
                         },
                     )
                 )
+        except BadRequestError:
+            raise
         except Exception as exc:
             # Không đọc được ảnh trang / không lưu được lên Drive: vẫn lưu toạ độ, bỏ ảnh panel
             # cũ (đã lệch toạ độ); ảnh được cắt lại theo toạ độ mới khi có người xem.
@@ -196,6 +241,21 @@ class ChapterPanelService:
 
         return self._sync_page_panels(chapter.id, page.id, entries)
 
+    @staticmethod
+    def _ensure_inside_page(items: list[PagePanelItem], size: tuple[int, int]) -> None:
+        """Khung lố 1 phần ra ngoài ảnh vẫn nhận (khi cắt sẽ kẹp lại); nằm hẳn ngoài thì từ chối."""
+        width, height = size
+        for item in items:
+            xs, ys = [item.bbox_x], [item.bbox_y]
+            if item.polygon_points and len(item.polygon_points) >= 3:
+                xs, ys = zip(*item.polygon_points, strict=True)
+            if min(xs) >= width or min(ys) >= height or max(xs) < 0 or max(ys) < 0:
+                raise BadRequestError(
+                    "panel_outside_page",
+                    f"Khung số {item.panel_index_in_page} nằm hoàn toàn ngoài ảnh trang "
+                    f"({width}x{height} px)",
+                )
+
     def _sync_page_panels(
         self, chapter_id: int, page_id: int, entries: list[tuple[int | None, dict]]
     ) -> Sequence[ChapterPanel]:
@@ -209,6 +269,12 @@ class ChapterPanelService:
         existing = {p.id: p for p in self.panel_repo.list_by_page(page_id)}
         kept_ids = {pid for pid, _ in entries if pid in existing}
         old_files = [p.image_path for p in existing.values()]
+        audit_note(
+            panels_before=len(existing),
+            panels_after=len(entries),
+            panels_deleted=len(existing) - len(kept_ids),
+            panels_added=len(entries) - len(kept_ids),
+        )
 
         for pid, panel in existing.items():
             if pid not in kept_ids:
@@ -269,6 +335,7 @@ class ChapterPanelService:
     ) -> Sequence[ChapterPanel]:
         chapter, _ = self._ensure_chapter_edit_access(actor, chapter_id)
         lock_idle_chapter(self.db, chapter)
+        audit_note(panels=len(panel_ids))
         try:
             return self.panel_repo.reorder_panels(chapter_id, panel_ids)
         except ValueError as e:
@@ -281,6 +348,7 @@ class ChapterPanelService:
         panel = self.panel_repo.get_by_id(panel_id)
         if not panel or panel.chapter_id != chapter_id:
             raise NotFoundError("panel_not_found", "Không tìm thấy khung tranh")
+        audit_note(target_name=f"Khung {panel.panel_number}")
 
         image_path = panel.image_path
         self.panel_repo.delete(panel)
@@ -325,6 +393,7 @@ class ChapterPanelService:
         page = self.page_repo.get_by_id(page_id)
         if not page or page.chapter_id != chapter_id:
             raise NotFoundError("page_not_found", "Không tìm thấy trang ảnh")
+        audit_note(target_name=f"Trang {page.page_number}")
         # Kiểm tra chapter rảnh rồi nhả khoá NGAY: worker cần ghi panel vào chapter này
         # trong lúc Main đang chờ (giữ khoá sẽ tự chặn chính worker).
         lock_idle_chapter(self.db, chapter)
@@ -342,7 +411,9 @@ class ChapterPanelService:
             },
             timeout=60.0,
         )
-        return self.panel_repo.list_by_page(page_id)
+        panels = self.panel_repo.list_by_page(page_id)
+        audit_note(panels=len(panels))
+        return panels
 
     def set_page_statuses(self, chapter_id: int, items: list[ItemStatus]) -> None:
         """Kết quả cắt khung từng trang (ok / error kèm lý do)."""
