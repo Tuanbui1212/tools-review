@@ -297,6 +297,8 @@ Chưa có bước nào hiện "Hoàn thành": chữ này để dành cho lúc ra
 
 **Khoá bước 1 khi đã sang bước 2 (D090).** Có khung đang đọc, đã đọc hoặc đã có lời thoại thì `panels_locked = true`: cắt khung, cắt lại một trang và sửa khung trả 409 `panels_locked`, tab cắt khung chỉ để xem. Huỷ đọc thoại khi chưa lưu được kết quả nào thì mở lại. Muốn cắt lại thì tạo bản mới. Xoá và sắp lại khung ở bước 2 vẫn được.
 
+Mở tư liệu con thì vào thẳng tab của bước đang làm (`stageTab` trong `types.ts` của web). Link có `?tab=` thì theo link.
+
 Tên tư liệu con để trống thì lấy tên của cha; cha không có tên thì là `Chapter <số>`.
 
 `stage` được suy ra khi đọc (`material_service._stage`), không lưu thành cột. Thêm bước mới (giọng đọc, dựng video) thì sửa `_TASK_STAGES` và `_stage` ở đó, `MaterialStage` trong `schemas/chapter.py`, và `MATERIAL_STAGE_CONFIG` trên web.

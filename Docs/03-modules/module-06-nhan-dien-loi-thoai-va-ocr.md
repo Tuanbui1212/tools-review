@@ -1,6 +1,6 @@
 # Module 06: Nhận diện Lời thoại & OCR (Speech Bubble Detection & Text OCR)
 
-> **Trạng thái:** 🔨 **ĐANG CODE** — đã chốt model OCR chạy trên máy (2026-11-18, xem Q1/Q2 và mục 7)  
+> **Trạng thái:** 🧪 **CHỜ NGHIỆM THU** (2026-12-26) — đã chốt model OCR chạy trên máy (2026-11-18, xem Q1/Q2 và mục 7)  
 > **Công đoạn Pipeline:** S4 (Bóc tách bong bóng thoại & Nhận diện văn bản OCR)  
 > **Phạm vi:** Worker OCR (`worker-ocr/`) + Main Backend API (`main/`) + Giao diện Web Dialogue Studio (`web/`)  
 > **Đầu vào:** Các mảnh ảnh panel đã được cắt chuẩn hóa từ **Module 05**  
@@ -245,9 +245,9 @@ Giao diện sẽ được tích hợp thành **Tab thứ 3: "Biên tập lời t
    * 🟠 **Cam:** `Dẫn chuyện` (Narration)
    * ⚪ **Xám:** `SFX` (Âm thanh hiệu ứng)
 4. **Phím tắt nhanh:**
-   * `Tab` / `Shift+Tab`: Chuyển nhanh giữa các câu thoại tiếp theo/trước đó.
+   * `Tab` / `Shift+Tab` (trong ô chữ): Chuyển nhanh giữa các câu thoại tiếp theo/trước đó.
    * `Ctrl + S`: Lưu nhanh lời thoại của panel hiện tại.
-   * `Delete`: Xoá câu thoại rác đang chọn.
+   * `Delete`: Xoá câu thoại rác đang chọn, rồi tự chọn câu kế. Đang gõ trong ô chữ thì `Delete` chỉ xoá chữ; bấm `Esc` để rời ô trước. Chưa lưu thì chưa mất trong DB.
 
 ---
 
