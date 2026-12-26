@@ -82,13 +82,13 @@ export const DialogueGlossaryModal: React.FC<Props> = ({
       title: "Từ gốc OCR nhầm",
       dataIndex: "term_source",
       key: "term_source",
-      render: (val: string) => <Text strong style={{ color: "#ff4d4f" }}>{val}</Text>,
+      render: (val: string) => <Text strong style={{ color: "var(--crt-red)" }}>{val}</Text>,
     },
     {
       title: "Từ chuẩn hóa thay thế",
       dataIndex: "term_target",
       key: "term_target",
-      render: (val: string) => <Text strong style={{ color: "#52c41a" }}>{val}</Text>,
+      render: (val: string) => <Text strong style={{ color: "var(--crt-green)" }}>{val}</Text>,
     },
     {
       title: "Phân loại",
@@ -132,7 +132,7 @@ export const DialogueGlossaryModal: React.FC<Props> = ({
       footer={null}
       title={
         <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-          <BookOutlined style={{ color: "#1890ff" }} />
+          <BookOutlined style={{ color: "var(--crt-blue)" }} />
           <span>Từ điển Thuật ngữ Dự án (Project Glossary)</span>
         </div>
       }

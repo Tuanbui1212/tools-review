@@ -222,7 +222,7 @@ export function CreateChapterPage() {
             display: "inline-flex",
             alignItems: "center",
             gap: 6,
-            background: "rgba(255, 255, 255, 0.05)",
+            background: "rgba(var(--crt-tint), 0.05)",
             border: "1px solid var(--crt-border)",
           }}
         >
@@ -248,8 +248,8 @@ export function CreateChapterPage() {
             loading={creatingEmpty || upload.phase === "running" || upload.phase === "finishing"}
             disabled={isSaving}
             style={{
-              background: "#52c41a",
-              borderColor: "#52c41a",
+              background: "var(--crt-green)",
+              borderColor: "var(--crt-green)",
               fontWeight: 600,
               height: 38,
               padding: "0 22px",
@@ -288,7 +288,7 @@ export function CreateChapterPage() {
                   }}
                 >
                   Số chapter{" "}
-                  <span style={{ color: "#52c41a", fontWeight: 500, fontSize: 13 }}>
+                  <span style={{ color: "var(--crt-green)", fontWeight: 500, fontSize: 13 }}>
                     (tự động tăng)
                   </span>
                 </label>
@@ -352,8 +352,8 @@ export function CreateChapterPage() {
                   showUploadList={false}
                   style={{
                     padding: "20px 12px",
-                    background: "rgba(255, 255, 255, 0.02)",
-                    border: "1.5px dashed rgba(255, 255, 255, 0.2)",
+                    background: "rgba(var(--crt-tint), 0.02)",
+                    border: "1.5px dashed rgba(var(--crt-tint), 0.2)",
                     borderRadius: 10,
                     cursor: "pointer",
                   }}
@@ -375,7 +375,7 @@ export function CreateChapterPage() {
             <Card
               bordered
               style={{
-                background: "rgba(16, 50, 26, 0.5)",
+                background: "var(--crt-ok-bg)",
                 borderColor: "rgba(82, 196, 26, 0.3)",
                 borderRadius: 12,
                 textAlign: "center",
@@ -389,14 +389,14 @@ export function CreateChapterPage() {
                 style={{
                   fontSize: 48,
                   fontWeight: 800,
-                  color: "#52c41a",
+                  color: "var(--crt-green)",
                   lineHeight: 1.1,
                 }}
               >
                 {images.length}
               </div>
               {images.length === 0 && (
-                <div style={{ fontSize: 12, color: "rgba(255, 255, 255, 0.5)", marginTop: 6 }}>
+                <div style={{ fontSize: 12, color: "var(--crt-muted)", marginTop: 6 }}>
                   (Sẽ tạo sẵn thư mục Google Drive)
                 </div>
               )}

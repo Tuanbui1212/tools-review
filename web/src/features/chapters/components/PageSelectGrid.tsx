@@ -72,7 +72,7 @@ export function PageSelectGrid({
               borderRadius: 10,
               cursor: disabled ? "default" : "pointer",
               background: "var(--crt-surface)",
-              border: `2px solid ${isSelected ? "#52c41a" : "var(--crt-border)"}`,
+              border: `2px solid ${isSelected ? "var(--crt-green)" : "var(--crt-border)"}`,
               opacity: dimUnselected && !isSelected ? 0.35 : 1,
               transition: "opacity 0.15s, border-color 0.15s",
             }}
@@ -86,7 +86,7 @@ export function PageSelectGrid({
                 width: "100%",
                 height: 200,
                 objectFit: "contain",
-                background: "#000",
+                background: "var(--crt-image-bg)",
                 borderRadius: 6,
                 display: "block",
               }}

@@ -299,7 +299,7 @@ export function ChapterPagesPage() {
               display: "inline-flex",
               alignItems: "center",
               gap: 6,
-              background: "rgba(255, 255, 255, 0.05)",
+              background: "rgba(var(--crt-tint), 0.05)",
               border: "1px solid var(--crt-border)",
             }}
           >
@@ -329,7 +329,7 @@ export function ChapterPagesPage() {
                 type="primary"
                 onClick={handleSaveOrder}
                 loading={reorderMutation.isPending}
-                style={{ background: "#52c41a", borderColor: "#52c41a", fontWeight: 600 }}
+                style={{ background: "var(--crt-green)", borderColor: "var(--crt-green)", fontWeight: 600 }}
               >
                 Lưu thứ tự mới
               </Button>
@@ -382,7 +382,7 @@ export function ChapterPagesPage() {
                 <img
                   src={u.url}
                   alt={u.file.name}
-                  style={{ width: "100%", height: 130, objectFit: "contain", background: "#000" }}
+                  style={{ width: "100%", height: 130, objectFit: "contain", background: "var(--crt-image-bg)" }}
                 />
                 <div
                   title={u.file.name}
@@ -455,8 +455,8 @@ export function ChapterPagesPage() {
                             showUploadList={false}
                             style={{
                               padding: "20px 12px",
-                              background: "rgba(255, 255, 255, 0.02)",
-                              border: "1.5px dashed rgba(255, 255, 255, 0.2)",
+                              background: "rgba(var(--crt-tint), 0.02)",
+                              border: "1.5px dashed rgba(var(--crt-tint), 0.2)",
                               borderRadius: 10,
                               cursor: "pointer",
                             }}
@@ -526,7 +526,7 @@ export function ChapterPagesPage() {
                               type="primary"
                               onClick={handleSaveOrder}
                               loading={reorderMutation.isPending}
-                              style={{ background: "#52c41a", borderColor: "#52c41a" }}
+                              style={{ background: "var(--crt-green)", borderColor: "var(--crt-green)" }}
                             >
                               Lưu thứ tự
                             </Button>

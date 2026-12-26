@@ -16,7 +16,7 @@ import {
   useMaterials,
   useSaveMaterialPages,
 } from "../hooks/useMaterials";
-import type { Chapter, ChapterPage } from "../types";
+import { type Chapter, type ChapterPage, type MaterialStage, stageTab } from "../types";
 
 const NO_PAGES: ChapterPage[] = [];
 
@@ -42,6 +42,13 @@ export function MaterialPage() {
   const { deleteMaterial } = useConfirmDelete(projectId, goBack);
   const [dirty, setDirty] = useState(false);
   const { modal } = App.useApp();
+
+  // Chờ biết chắc đang ở bước nào rồi mới mở Studio (danh sách trong cache có thể đã cũ)
+  const [stageReadyFor, setStageReadyFor] = useState<number | null>(null);
+  const stageKnown = Boolean(material?.parent_id) && !listQuery.isFetching;
+  useEffect(() => {
+    if (stageKnown) setStageReadyFor(materialId);
+  }, [stageKnown, materialId]);
 
   if (projectQuery.isLoading || materialQuery.isLoading || pagesQuery.isLoading) {
     return (
@@ -143,12 +150,17 @@ export function MaterialPage() {
         </div>
       </div>
 
-      {confirmed ? (
+      {confirmed && stageReadyFor !== materialId ? (
+        <div style={{ textAlign: "center", padding: "60px 0" }}>
+          <Spin />
+        </div>
+      ) : confirmed ? (
         <Studio
           key={material.id}
           material={material}
           pages={pagesQuery.data}
           hasPermission={hasPermission}
+          stage={info?.stage}
           panelsLocked={info?.panels_locked ?? true}
           onDirtyChange={setDirty}
         />
@@ -294,17 +306,23 @@ function Studio({
   material,
   pages,
   hasPermission,
+  stage,
   panelsLocked,
   onDirtyChange,
 }: {
   material: Chapter;
   pages: ChapterPage[];
   hasPermission: boolean;
+  stage?: MaterialStage;
   panelsLocked: boolean;
   onDirtyChange: (dirty: boolean) => void;
 }) {
   const [searchParams, setSearchParams] = useSearchParams();
-  const tab = searchParams.get("tab") === "dialogues" ? "dialogues" : "panels";
+  // Không chỉ định tab: vào bước đang làm. Chốt lúc mở trang, để bước đổi giữa chừng (OCR xong,
+  // bị huỷ...) không tự nhảy tab khi đang xem.
+  const [initialTab] = useState(() => stageTab(stage));
+  const param = searchParams.get("tab");
+  const tab = param === "dialogues" || param === "panels" ? param : initialTab;
 
   const [panelsDirty, setPanelsDirty] = useState(false);
   const [dialoguesDirty, setDialoguesDirty] = useState(false);

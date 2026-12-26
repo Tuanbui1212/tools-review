@@ -165,7 +165,7 @@ export function ProjectCard({ project, canManage, onEdit, onDelete }: ProjectCar
       {project.genre && project.genre.length > 0 && (
         <div style={{ display: "flex", gap: 4, flexWrap: "wrap", marginBottom: 14 }}>
           {project.genre.slice(0, 3).map((g) => (
-            <Tag key={g} style={{ fontSize: 11, background: "rgba(255,255,255,0.04)" }}>
+            <Tag key={g} style={{ fontSize: 11, background: "rgba(var(--crt-tint), 0.04)" }}>
               #{g}
             </Tag>
           ))}

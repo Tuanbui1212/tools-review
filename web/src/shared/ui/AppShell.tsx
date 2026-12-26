@@ -2,7 +2,9 @@ import { Button, Layout, Menu, Tooltip } from "antd";
 import type { ItemType } from "antd/es/menu/interface";
 import { type ReactNode, useEffect, useState } from "react";
 
+import { useThemeMode } from "../theme/themeMode";
 import { BrandLogo } from "./BrandLogo";
+import { ThemeToggle } from "./ThemeToggle";
 
 export interface ShellMenuItem {
   key: string;
@@ -34,6 +36,7 @@ export function AppShell({
   pageKey,
   children,
 }: AppShellProps) {
+  const { mode } = useThemeMode();
   const [collapsed, setCollapsed] = useState(() => {
     try {
       return localStorage.getItem("crt.sidebar_collapsed") === "true";
@@ -148,7 +151,7 @@ export function AppShell({
 
         <Menu
           className="crt-menu"
-          theme="dark"
+          theme={mode}
           mode="inline"
           inlineCollapsed={collapsed}
           items={items}
@@ -156,6 +159,10 @@ export function AppShell({
           onClick={({ key }) => onNavigate(key)}
           style={{ flex: 1, borderRight: 0 }}
         />
+
+        <div style={{ padding: collapsed ? "0 6px 12px" : "0 14px 12px", display: "flex", justifyContent: "center" }}>
+          <ThemeToggle compact={collapsed} style={collapsed ? { width: 38, padding: 0 } : { width: "100%" }} />
+        </div>
 
         {/* Thông tin người dùng đăng nhập đặt ở đáy Sidebar */}
         {sidebarUser && (

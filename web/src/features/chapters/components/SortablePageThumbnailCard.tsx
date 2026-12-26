@@ -85,7 +85,7 @@ export function SortablePageThumbnailCard({
           style={{
             position: "relative",
             textAlign: "center",
-            background: "#000",
+            background: "var(--crt-image-bg)",
             borderRadius: 6,
             overflow: "hidden",
             height: 200,

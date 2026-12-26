@@ -19,6 +19,8 @@ interface Props {
   imageUrl: string;
   dialogues: PanelDialogueItem[];
   selectedIndex: number | null;
+  /** Bong bóng cần làm sáng thêm (đang rê chuột ở danh sách câu thoại) */
+  highlightIndex?: number | null;
   onSelectIndex: (index: number | null) => void;
   onAddDialogue: (newBox: { bbox_x: number; bbox_y: number; bbox_width: number; bbox_height: number }) => void;
   onUpdateDialogue?: (index: number, patch: Partial<PanelDialogueItem>) => void;
@@ -46,6 +48,7 @@ export const DialogueCanvasViewer: React.FC<Props> = ({
   imageUrl,
   dialogues,
   selectedIndex,
+  highlightIndex = null,
   onSelectIndex,
   onAddDialogue,
   onUpdateDialogue,
@@ -197,7 +200,7 @@ export const DialogueCanvasViewer: React.FC<Props> = ({
         display: "flex",
         flexDirection: "column",
         height: "100%",
-        background: "#0d0d0d",
+        background: "var(--crt-canvas)",
         borderRadius: 12,
         overflow: "hidden",
         border: "1px solid var(--crt-border)",
@@ -307,7 +310,7 @@ export const DialogueCanvasViewer: React.FC<Props> = ({
                   onClick={() => onToggleAutoOcr(!autoOcrOnDraw)}
                   style={{
                     fontSize: 11,
-                    color: autoOcrOnDraw ? "#52c41a" : "var(--crt-muted)",
+                    color: autoOcrOnDraw ? "var(--crt-green)" : "var(--crt-muted)",
                     display: "inline-flex",
                     alignItems: "center",
                     gap: 4,
@@ -371,14 +374,14 @@ export const DialogueCanvasViewer: React.FC<Props> = ({
                 justifyContent: "center",
                 gap: 10,
                 padding: 16,
-                background: "#1a1a1a",
-                color: "#bfbfbf",
+                background: "var(--crt-elevated)",
+                color: "var(--crt-text)",
                 zIndex: 21,
                 lineHeight: 1.5,
                 textAlign: "center",
               }}
             >
-              <div style={{ fontWeight: 600, color: "#ff7875" }}>Không tải được ảnh khung</div>
+              <div style={{ fontWeight: 600, color: "var(--crt-red-soft)" }}>Không tải được ảnh khung</div>
               <div style={{ fontSize: 12 }}>
                 {imageUrl
                   ? "Link ảnh hết hạn, mất kết nối, hoặc ảnh không còn trên Google Drive."
@@ -448,6 +451,7 @@ export const DialogueCanvasViewer: React.FC<Props> = ({
           {naturalSize.width > 0 &&
             dialogues.map((d, index) => {
               const isSelected = selectedIndex === index;
+              const isLit = isSelected || highlightIndex === index;
               const kindConf = KIND_COLORS[d.kind] || KIND_COLORS.speech;
 
               // Quy đổi toạ độ pixel gốc sang tỷ lệ % của ảnh
@@ -475,10 +479,10 @@ export const DialogueCanvasViewer: React.FC<Props> = ({
                     width: `${widthPct}%`,
                     height: `${heightPct}%`,
                     border: `2px ${d.kind === "thought" ? "dashed" : "solid"} ${
-                      isSelected ? "#fff" : kindConf.border
+                      isLit ? "#fff" : kindConf.border
                     }`,
-                    background: isSelected ? "rgba(255, 255, 255, 0.28)" : kindConf.bg,
-                    boxShadow: isSelected
+                    background: isLit ? "rgba(255, 255, 255, 0.28)" : kindConf.bg,
+                    boxShadow: isLit
                       ? `0 0 0 2px ${kindConf.border}, 0 0 15px rgba(255,255,255,0.8)`
                       : "0 2px 6px rgba(0,0,0,0.4)",
                     borderRadius: d.kind === "thought" ? 14 : d.kind === "narration" ? 4 : 8,

@@ -3,6 +3,7 @@ import type { CSSProperties, ReactNode } from "react";
 import { BrandLogo } from "../../../ui/BrandLogo";
 import { FilmStrip } from "../../../ui/FilmStrip";
 import { FilmIcon, MicIcon, ScanIcon, ScriptIcon } from "../../../ui/icons";
+import { ThemeToggle } from "../../../ui/ThemeToggle";
 
 const PIPELINE = [
   { icon: <ScanIcon />, title: "Nhận diện", text: "Panel, lời thoại, nhân vật" },
@@ -20,6 +21,7 @@ export function AuthScreen({ tagline, children }: { tagline: string; children: R
       <div className="crt-spotlight crt-spotlight--c" />
       <FilmStrip position="top" />
       <FilmStrip position="bottom" reverse />
+      <ThemeToggle className="crt-auth__theme" />
 
       <div className="crt-auth__inner">
         <section className="crt-auth__hero">

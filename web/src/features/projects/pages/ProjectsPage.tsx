@@ -268,7 +268,7 @@ export function ProjectsPage() {
                       style={{
                         fontWeight: 600,
                         fontSize: 15,
-                        color: isArchived ? "var(--crt-text-muted)" : "var(--crt-primary, #1677ff)",
+                        color: isArchived ? "var(--crt-text-muted)" : "var(--crt-blue)",
                         cursor: "pointer",
                         textDecoration: isArchived ? "line-through" : "none",
                       }}

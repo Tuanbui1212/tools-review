@@ -95,7 +95,7 @@ export const DialogueLivePreview: React.FC<Props> = ({ title, live, reading }) =
                     padding: "8px 10px",
                     borderRadius: 8,
                     border: "1px solid var(--crt-border)",
-                    background: "rgba(255,255,255,0.02)",
+                    background: "rgba(var(--crt-tint), 0.02)",
                   }}
                 >
                   <div

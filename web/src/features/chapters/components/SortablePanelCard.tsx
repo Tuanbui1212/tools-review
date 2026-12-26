@@ -48,8 +48,8 @@ export const SortablePanelCard: React.FC<SortablePanelCardProps> = ({
     zIndex: isDragging ? 99 : 1,
     position: "relative",
     marginBottom: 8,
-    background: isDragging ? "#2a2a2a" : "#1f1f1f",
-    borderColor: isDragging ? "#1890ff" : "#303030",
+    background: isDragging ? "var(--crt-item-active)" : "var(--crt-item)",
+    borderColor: isDragging ? "var(--crt-blue)" : "var(--crt-border-strong)",
   };
 
   // URL có chữ ký do API trả về (không gắn access token lên URL)
@@ -68,7 +68,7 @@ export const SortablePanelCard: React.FC<SortablePanelCardProps> = ({
                 display: "flex",
                 alignItems: "center",
                 justifyContent: "center",
-                color: "#8c8c8c",
+                color: "var(--crt-muted)",
                 padding: "8px 2px",
                 userSelect: "none",
               }}
@@ -82,7 +82,7 @@ export const SortablePanelCard: React.FC<SortablePanelCardProps> = ({
             src={panelImgUrl}
             width={60}
             height={60}
-            style={{ objectFit: "contain", background: "#000", borderRadius: 4 }}
+            style={{ objectFit: "contain", background: "var(--crt-image-bg)", borderRadius: 4 }}
             fallback={brokenImageSvg("Ảnh lỗi", 60)}
           />
 
@@ -92,10 +92,10 @@ export const SortablePanelCard: React.FC<SortablePanelCardProps> = ({
                 Khung #{panel.panel_index_in_page}
               </Tag>
             </div>
-            <div style={{ fontSize: 11, color: "#8c8c8c" }}>
+            <div style={{ fontSize: 11, color: "var(--crt-muted)" }}>
               Box: ({panel.bbox_x}, {panel.bbox_y})
             </div>
-            <div style={{ fontSize: 11, color: "#8c8c8c" }}>
+            <div style={{ fontSize: 11, color: "var(--crt-muted)" }}>
               Size: {panel.bbox_width}x{panel.bbox_height}px
             </div>
           </div>

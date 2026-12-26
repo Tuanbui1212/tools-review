@@ -252,7 +252,7 @@ export function ChapterListTab({ projectId, canEdit, canManage }: ChapterListTab
         {canEdit && (
           <Button
             type="primary"
-            style={{ background: "#52c41a", borderColor: "#52c41a", fontWeight: 600 }}
+            style={{ background: "var(--crt-green)", borderColor: "var(--crt-green)", fontWeight: 600 }}
             onClick={() => navigate(`/projects/${projectId}/chapters/create`)}
           >
             + Thêm Chapter mới
@@ -357,7 +357,7 @@ export function ChapterListTab({ projectId, canEdit, canManage }: ChapterListTab
               {canEdit && !isError && statusFilter === "all" && (
                 <Button
                   type="primary"
-                  style={{ background: "#52c41a", borderColor: "#52c41a", fontWeight: 600 }}
+                  style={{ background: "var(--crt-green)", borderColor: "var(--crt-green)", fontWeight: 600 }}
                   onClick={() => navigate(`/projects/${projectId}/chapters/create`)}
                 >
                   Tạo tập truyện đầu tiên

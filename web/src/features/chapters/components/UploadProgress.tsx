@@ -80,7 +80,7 @@ export function UploadItemError({ item, upload }: { item: UploadItem; upload: Im
   if (item.status !== "error") return null;
   return (
     <div style={{ fontSize: 12 }}>
-      <div style={{ color: "#ff7875", margin: "4px 0" }}>{item.error}</div>
+      <div style={{ color: "var(--crt-red-soft)", margin: "4px 0" }}>{item.error}</div>
       <div style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>
         <Upload
           accept=".png,.jpg,.jpeg,.webp"

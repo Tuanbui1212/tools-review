@@ -41,6 +41,12 @@ export const MATERIAL_STAGE_CONFIG: Record<MaterialStage, { label: string; color
   dialogues_done: { label: "Bước 2: Đã đọc thoại", color: "blue" },
 };
 
+/** Tab của bước mà tư liệu con đang đứng, để mở trang là vào đúng bước. */
+export const stageTab = (stage?: MaterialStage): "panels" | "dialogues" =>
+  stage && ["reading_dialogues", "dialogues_error", "dialogues_partial", "dialogues_done"].includes(stage)
+    ? "dialogues"
+    : "panels";
+
 export const isStageRunning = (stage: MaterialStage) =>
   MATERIAL_STAGE_CONFIG[stage]?.color === "processing";
 

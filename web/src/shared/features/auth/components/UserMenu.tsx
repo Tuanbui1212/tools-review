@@ -60,7 +60,7 @@ export function UserMenu({ collapsed = false }: UserMenuProps) {
               padding: 6,
               borderRadius: "50%",
               border: "1px solid var(--crt-border-soft)",
-              background: "rgba(255, 255, 255, 0.03)",
+              background: "rgba(var(--crt-tint), 0.03)",
               cursor: "pointer",
               display: "flex",
               alignItems: "center",
@@ -85,7 +85,7 @@ export function UserMenu({ collapsed = false }: UserMenuProps) {
               padding: "8px 10px",
               borderRadius: 10,
               border: "1px solid var(--crt-border-soft)",
-              background: "rgba(255, 255, 255, 0.03)",
+              background: "rgba(var(--crt-tint), 0.03)",
               cursor: "pointer",
               transition: "all 0.2s ease",
             }}

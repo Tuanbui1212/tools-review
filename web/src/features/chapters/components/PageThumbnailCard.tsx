@@ -54,7 +54,7 @@ export function PageThumbnailCard({
       }}
       bodyStyle={{ padding: 12, display: "flex", flexDirection: "column", flex: 1 }}
     >
-      <div style={{ position: "relative", textAlign: "center", background: "#000", borderRadius: 4, overflow: "hidden" }}>
+      <div style={{ position: "relative", textAlign: "center", background: "var(--crt-image-bg)", borderRadius: 4, overflow: "hidden" }}>
         {(() => {
           const imageUrl = page.file_url;
           return (

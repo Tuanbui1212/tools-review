@@ -7,7 +7,7 @@ export function brokenImageSvg(text = "Ảnh lỗi", size = 100): string {
     "data:image/svg+xml;utf8," +
     encodeURIComponent(
       `<svg xmlns='http://www.w3.org/2000/svg' width='${size}' height='${size}'>` +
-        `<rect width='100%' height='100%' fill='#222'/>` +
+        `<rect width='100%' height='100%' fill='#808080' fill-opacity='0.2'/>` +
         `<text x='50%' y='50%' fill='#888' font-size='${Math.max(9, Math.round(size / 7))}' ` +
         `dominant-baseline='middle' text-anchor='middle'>${text}</text></svg>`,
     )

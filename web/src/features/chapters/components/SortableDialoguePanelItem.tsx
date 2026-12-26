@@ -82,10 +82,10 @@ export const SortableDialoguePanelItem: React.FC<Props> = ({
     padding: "6px 8px",
     borderRadius: 8,
     cursor: "pointer",
-    background: isSelected ? "rgba(24, 144, 255, 0.18)" : "rgba(255, 255, 255, 0.02)",
-    border: `1px solid ${isSelected ? "#1890ff" : "var(--crt-border)"}`,
+    background: isSelected ? "rgba(24, 144, 255, 0.18)" : "rgba(var(--crt-tint), 0.02)",
+    border: `1px solid ${isSelected ? "var(--crt-blue)" : "var(--crt-border)"}`,
     marginBottom: 6,
-    boxShadow: isSelected ? "0 0 0 1px #1890ff" : "none",
+    boxShadow: isSelected ? "0 0 0 1px var(--crt-blue)" : "none",
     boxSizing: "border-box",
   };
 
@@ -105,7 +105,7 @@ export const SortableDialoguePanelItem: React.FC<Props> = ({
             display: "flex",
             alignItems: "center",
             justifyContent: "center",
-            color: "#8c8c8c",
+            color: "var(--crt-muted)",
             padding: "4px 2px",
             userSelect: "none",
           }}
@@ -129,7 +129,7 @@ export const SortableDialoguePanelItem: React.FC<Props> = ({
           height: 44,
           objectFit: "cover",
           borderRadius: 4,
-          background: "#141414",
+          background: "var(--crt-image-bg)",
           flexShrink: 0,
         }}
       />
@@ -140,7 +140,7 @@ export const SortableDialoguePanelItem: React.FC<Props> = ({
           style={{
             fontWeight: 700,
             fontSize: 12,
-            color: isSelected ? "#1890ff" : "var(--crt-text)",
+            color: isSelected ? "var(--crt-blue)" : "var(--crt-text)",
             whiteSpace: "nowrap",
           }}
         >
@@ -163,7 +163,7 @@ export const SortableDialoguePanelItem: React.FC<Props> = ({
         count={dialogueCount}
         overflowCount={99}
         style={{
-          backgroundColor: dialogueCount > 0 ? "#52c41a" : "#434343",
+          backgroundColor: dialogueCount > 0 ? "var(--crt-green)" : "#434343",
           boxShadow: "none",
           fontSize: 10,
         }}
@@ -181,7 +181,7 @@ export const SortableDialoguePanelItem: React.FC<Props> = ({
                 spin={isRescanning}
                 style={{
                   fontSize: 11,
-                  color: isRescanning ? "#1890ff" : "var(--crt-muted)",
+                  color: isRescanning ? "var(--crt-blue)" : "var(--crt-muted)",
                 }}
               />
             }

@@ -4,6 +4,12 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="theme-color" content="#07070b" />
+    <script>
+      // Đặt giao diện sáng / tối trước khi vẽ trang (khoá giống THEME_STORAGE_KEY)
+      try {
+        if (localStorage.getItem("crt.theme") === "light") document.documentElement.dataset.theme = "light";
+      } catch (e) {}
+    </script>
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />

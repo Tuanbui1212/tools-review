@@ -1,3 +1,4 @@
-export { studioTheme } from "./antdTheme";
+export { STUDIO_THEMES } from "./antdTheme";
 export { StudioThemeProvider } from "./StudioThemeProvider";
-export { COLORS, FONT_FAMILY } from "./tokens";
+export { useThemeMode } from "./themeMode";
+export { FONT_FAMILY, PALETTES, type ThemeMode } from "./tokens";

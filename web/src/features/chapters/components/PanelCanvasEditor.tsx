@@ -819,7 +819,7 @@ export const PanelCanvasEditor: React.FC<Props> = ({
             </Tooltip>
 
             {/* Vạch ngăn cách */}
-            <span style={{ width: 1, height: 16, background: "#383838", margin: "0 2px" }} />
+            <span style={{ width: 1, height: 16, background: "rgba(var(--crt-tint), 0.18)", margin: "0 2px" }} />
 
             {!readOnly && (<>
             {/* Nhóm Hoàn tác / Làm lại */}
@@ -841,7 +841,7 @@ export const PanelCanvasEditor: React.FC<Props> = ({
             </Tooltip>
 
             {/* Vạch ngăn cách */}
-            <span style={{ width: 1, height: 16, background: "#383838", margin: "0 2px" }} />
+            <span style={{ width: 1, height: 16, background: "rgba(var(--crt-tint), 0.18)", margin: "0 2px" }} />
 
             {/* Nút Cắt lại AI */}
             {onExtractSinglePage && (
@@ -851,7 +851,7 @@ export const PanelCanvasEditor: React.FC<Props> = ({
                   icon={<ScissorOutlined />}
                   loading={isExtractingSinglePage}
                   onClick={onExtractSinglePage}
-                  style={{ borderColor: "#fa8c16", color: "#fa8c16" }}
+                  style={{ borderColor: "var(--crt-orange)", color: "var(--crt-orange)" }}
                 >
                   Cắt lại
                 </Button>
@@ -953,7 +953,7 @@ export const PanelCanvasEditor: React.FC<Props> = ({
 
             {/* Vạch ngăn cách trước nhóm hành động Lưu / Huỷ */}
             {(hasChanges || isSaving) && (
-              <span style={{ width: 1, height: 16, background: "#383838", margin: "0 2px" }} />
+              <span style={{ width: 1, height: 16, background: "rgba(var(--crt-tint), 0.18)", margin: "0 2px" }} />
             )}
 
             {hasChanges && (
@@ -975,7 +975,7 @@ export const PanelCanvasEditor: React.FC<Props> = ({
             </>)}
 
             {/* Vạch ngăn cách */}
-            <span style={{ width: 1, height: 16, background: "#383838", margin: "0 2px" }} />
+            <span style={{ width: 1, height: 16, background: "rgba(var(--crt-tint), 0.18)", margin: "0 2px" }} />
 
             {/* Nút xem Bảng phím tắt */}
             <Tooltip title="Xem bảng phím tắt Canvas (Ctrl+Z, Ctrl+C, Ctrl+V...)">
@@ -996,7 +996,7 @@ export const PanelCanvasEditor: React.FC<Props> = ({
         justifyContent: "center",
         alignItems: "flex-start",
         padding: 16,
-        background: "#141414",
+        background: "var(--crt-canvas)",
       }}
     >
       <div
@@ -1043,7 +1043,7 @@ export const PanelCanvasEditor: React.FC<Props> = ({
               alignItems: "flex-start",
               justifyContent: "center",
               paddingTop: 40,
-              background: "repeating-linear-gradient(45deg, #1b1b1b, #1b1b1b 12px, #222 12px, #222 24px)",
+              background: "repeating-linear-gradient(45deg, var(--crt-item), var(--crt-item) 12px, var(--crt-item-active) 12px, var(--crt-item-active) 24px)",
               zIndex: 2,
             }}
           >
@@ -1365,7 +1365,7 @@ export const PanelCanvasEditor: React.FC<Props> = ({
       <Modal
         title={
           <Space>
-            <QuestionCircleOutlined style={{ color: "#1890ff" }} />
+            <QuestionCircleOutlined style={{ color: "var(--crt-blue)" }} />
             <span>Bảng phím tắt Canvas Editor</span>
           </Space>
         }
@@ -1375,47 +1375,47 @@ export const PanelCanvasEditor: React.FC<Props> = ({
         width={480}
       >
         <div style={{ display: "flex", flexDirection: "column", gap: 10, padding: "8px 0" }}>
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", borderBottom: "1px solid #303030", paddingBottom: 6 }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", borderBottom: "1px solid var(--crt-border-strong)", paddingBottom: 6 }}>
             <span>Hoàn tác bước trước (Undo)</span>
             <Tag color="blue">Ctrl + Z</Tag>
           </div>
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", borderBottom: "1px solid #303030", paddingBottom: 6 }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", borderBottom: "1px solid var(--crt-border-strong)", paddingBottom: 6 }}>
             <span>Làm lại bước vừa hoàn tác (Redo)</span>
             <Tag color="blue">Ctrl + Y hoặc Ctrl + Shift + Z</Tag>
           </div>
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", borderBottom: "1px solid #303030", paddingBottom: 6 }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", borderBottom: "1px solid var(--crt-border-strong)", paddingBottom: 6 }}>
             <span>Sao chép khung đang chọn (Copy)</span>
             <Tag color="blue">Ctrl + C</Tag>
           </div>
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", borderBottom: "1px solid #303030", paddingBottom: 6 }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", borderBottom: "1px solid var(--crt-border-strong)", paddingBottom: 6 }}>
             <span>Cắt khung đang chọn (Cut)</span>
             <Tag color="blue">Ctrl + X</Tag>
           </div>
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", borderBottom: "1px solid #303030", paddingBottom: 6 }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", borderBottom: "1px solid var(--crt-border-strong)", paddingBottom: 6 }}>
             <span>Dán khung đã chép (Paste)</span>
             <Tag color="blue">Ctrl + V</Tag>
           </div>
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", borderBottom: "1px solid #303030", paddingBottom: 6 }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", borderBottom: "1px solid var(--crt-border-strong)", paddingBottom: 6 }}>
             <span>Nhân bản nhanh khung đang chọn (Duplicate)</span>
             <Tag color="blue">Ctrl + D</Tag>
           </div>
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", borderBottom: "1px solid #303030", paddingBottom: 6 }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", borderBottom: "1px solid var(--crt-border-strong)", paddingBottom: 6 }}>
             <span>Xoá khung đang chọn</span>
             <Tag color="red">Delete hoặc Backspace</Tag>
           </div>
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", borderBottom: "1px solid #303030", paddingBottom: 6 }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", borderBottom: "1px solid var(--crt-border-strong)", paddingBottom: 6 }}>
             <span>Dịch chuyển toạ độ 1px (Nudge)</span>
             <Tag>Phím mũi tên ↑ ↓ ← →</Tag>
           </div>
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", borderBottom: "1px solid #303030", paddingBottom: 6 }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", borderBottom: "1px solid var(--crt-border-strong)", paddingBottom: 6 }}>
             <span>Dịch chuyển nhanh toạ độ 10px</span>
             <Tag>Shift + Phím mũi tên</Tag>
           </div>
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", borderBottom: "1px solid #303030", paddingBottom: 6 }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", borderBottom: "1px solid var(--crt-border-strong)", paddingBottom: 6 }}>
             <span>Bật chế độ vẽ Chữ nhật</span>
             <Tag>R</Tag>
           </div>
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", borderBottom: "1px solid #303030", paddingBottom: 6 }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", borderBottom: "1px solid var(--crt-border-strong)", paddingBottom: 6 }}>
             <span>Bật chế độ vẽ Đa giác</span>
             <Tag>P</Tag>
           </div>

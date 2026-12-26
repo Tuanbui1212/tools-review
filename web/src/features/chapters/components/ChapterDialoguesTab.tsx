@@ -36,7 +36,7 @@ import {
   Tooltip,
 } from "antd";
 import { useQueryClient } from "@tanstack/react-query";
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import {
   useChapterDialogues,
@@ -97,6 +97,10 @@ const KIND_OPTIONS = [
 export const ChapterDialoguesTab: React.FC<Props> = ({ chapter, pages, canEdit, onDirtyChange }) => {
   const [selectedPanelId, setSelectedPanelId] = useState<number | null>(null);
   const [selectedDialogueIndex, setSelectedDialogueIndex] = useState<number | null>(null);
+  // Câu đang rê chuột ở danh sách: bong bóng tương ứng trên ảnh sáng lên
+  const [hoveredDialogueIndex, setHoveredDialogueIndex] = useState<number | null>(null);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const dialogueListRef = useRef<HTMLDivElement>(null);
 
   // Modal từ điển Glossary
   const [isGlossaryModalOpen, setIsGlossaryModalOpen] = useState(false);
@@ -437,6 +441,7 @@ export const ChapterDialoguesTab: React.FC<Props> = ({ chapter, pages, canEdit, 
   useEffect(() => {
     // Cùng khung + đang sửa dở: không ghi đè (dữ liệu tải lại vì khung khác đổi, mạng có lại...)
     if (syncedPanelIdRef.current === selectedPanelId && isDirtyRef.current) return;
+    const samePanel = syncedPanelIdRef.current === selectedPanelId;
     syncedPanelIdRef.current = selectedPanelId;
     if (!selectedPanelId) {
       setLocalDialogues([]);
@@ -461,7 +466,11 @@ export const ChapterDialoguesTab: React.FC<Props> = ({ chapter, pages, canEdit, 
     }));
     setLocalDialogues(mapped);
     setIsDirty(false);
-    setSelectedDialogueIndex(null);
+    // Cùng khung (vừa lưu xong): giữ câu đang chọn để sửa tiếp
+    setSelectedDialogueIndex((prev) =>
+      samePanel && prev !== null && prev < mapped.length ? prev : null,
+    );
+    setHoveredDialogueIndex(null);
   }, [selectedPanelId, dialoguesByPanelId]);
 
   // Đếm số thoại theo từng panel
@@ -566,6 +575,37 @@ export const ChapterDialoguesTab: React.FC<Props> = ({ chapter, pages, canEdit, 
     }
   };
 
+  const dialogueInput = (index: number) =>
+    dialogueListRef.current?.querySelector<HTMLTextAreaElement>(
+      `[data-dialogue-index="${index}"] textarea`,
+    );
+
+  const restoreCaretRef = useRef<{
+    index: number;
+    selectionStart: number;
+    selectionEnd: number;
+  } | null>(null);
+  useLayoutEffect(() => {
+    const caret = restoreCaretRef.current;
+    if (!caret) return;
+    restoreCaretRef.current = null;
+    const box = dialogueInput(caret.index);
+    box?.focus({ preventScroll: true });
+    box?.setSelectionRange(caret.selectionStart, caret.selectionEnd);
+  }, [localDialogues]);
+
+  // Bấm bong bóng trên ảnh: cuộn danh sách tới câu đó và đặt con trỏ vào ô chữ
+  const handleSelectFromCanvas = (index: number | null) => {
+    setSelectedDialogueIndex(index);
+    if (index === null) return;
+    requestAnimationFrame(() => {
+      dialogueListRef.current
+        ?.querySelector(`[data-dialogue-index="${index}"]`)
+        ?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+      dialogueInput(index)?.focus({ preventScroll: true });
+    });
+  };
+
   const handleSaveDialogues = async () => {
     if (!selectedPanelId) return;
     try {
@@ -575,6 +615,13 @@ export const ChapterDialoguesTab: React.FC<Props> = ({ chapter, pages, canEdit, 
       if (localDialoguesRef.current !== localDialogues) return; // sửa tiếp lúc chờ lưu: giữ, vẫn chưa lưu
       isDirtyRef.current = false;
       setIsDirty(false);
+      // Lưu xong các câu có mã mới nên ô nhập được dựng lại: trả con trỏ về đúng chỗ đang gõ
+      const typing = document.activeElement;
+      if (typing instanceof HTMLTextAreaElement && dialogueListRef.current?.contains(typing)) {
+        const index = Number(typing.closest<HTMLElement>("[data-dialogue-index]")?.dataset.dialogueIndex);
+        const { selectionStart, selectionEnd } = typing;
+        restoreCaretRef.current = { index, selectionStart, selectionEnd };
+      }
       if (saved && Array.isArray(saved)) {
         setLocalDialogues(
           saved.map((d) => ({
@@ -616,7 +663,7 @@ export const ChapterDialoguesTab: React.FC<Props> = ({ chapter, pages, canEdit, 
     };
     const newIdx = localDialogues.length;
     setLocalDialogues([...localDialogues, newItem]);
-    setSelectedDialogueIndex(newIdx);
+    handleSelectFromCanvas(newIdx);
     setIsDirty(true);
 
     // Nếu bật tuỳ chọn "Tự quét khi vẽ", tự động chạy OCR ngay cho vùng vừa vẽ
@@ -829,11 +876,48 @@ export const ChapterDialoguesTab: React.FC<Props> = ({ chapter, pages, canEdit, 
   const previewDialogues: PanelDialogueItem[] =
     typeof selectedLive === "object" && selectedLive.status === "ok" ? (selectedLive.dialogues ?? []) : [];
 
+  // Phím tắt: Ctrl+S lưu khung đang mở, Delete xoá câu đang chọn (Tab / Esc nằm ở ô nhập từng câu)
+  const shortcutRef = useRef<(e: KeyboardEvent) => void>(() => undefined);
+  shortcutRef.current = (e) => {
+    // Tab khác đang mở (antd chỉ ẩn component này), hoặc đang có hộp thoại: không bắt phím
+    if (!rootRef.current || rootRef.current.offsetParent === null || !canEdit || selectedLive) return;
+    const modalOpen = [...document.querySelectorAll<HTMLElement>(".ant-modal-wrap")].some(
+      (el) => el.offsetParent !== null || getComputedStyle(el).display !== "none",
+    );
+    if (modalOpen) return;
+
+    if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "s") {
+      e.preventDefault(); // không mở hộp "Lưu trang" của trình duyệt
+      if (!e.repeat && isDirty && !updateDialoguesMutation.isPending) void handleSaveDialogues();
+      return;
+    }
+    const el = e.target as HTMLElement | null;
+    const typing = !!el?.closest?.("input, textarea, select, [contenteditable='true'], .ant-select");
+    if (e.key === "Delete" && !e.repeat && !typing && selectedDialogueIndex !== null) {
+      const removed = localDialogues[selectedDialogueIndex];
+      if (!removed) return;
+      e.preventDefault();
+      handleDeleteDialogueItem(selectedDialogueIndex);
+      // Chọn luôn câu kế để xoá tiếp được
+      const left = localDialogues.length - 1;
+      setSelectedDialogueIndex(left > 0 ? Math.min(selectedDialogueIndex, left - 1) : null);
+      message.info({
+        content: `Đã xoá câu #${removed.dialogue_order}. Bấm Lưu (Ctrl+S) để ghi lại.`,
+        key: "del-dialogue",
+      });
+    }
+  };
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => shortcutRef.current(e);
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
+
   const dirty = hasPanelOrderChanged || isDirty;
   useEffect(() => onDirtyChange?.(dirty), [dirty, onDirtyChange]);
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+    <div ref={rootRef} style={{ display: "flex", flexDirection: "column", gap: 16 }}>
       {loadError && (
         <Alert
           type="error"
@@ -905,17 +989,17 @@ export const ChapterDialoguesTab: React.FC<Props> = ({ chapter, pages, canEdit, 
             style={{
               marginTop: 12,
               padding: "10px 14px",
-              background: task.status === "error" ? "rgba(255, 77, 79, 0.15)" : "rgba(0,0,0,0.3)",
+              background: task.status === "error" ? "rgba(255, 77, 79, 0.15)" : "var(--crt-inset)",
               border: task.status === "error" ? "1px solid rgba(255, 77, 79, 0.4)" : "none",
               borderRadius: 8,
             }}
           >
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6, fontSize: 13 }}>
-              <span style={{ fontWeight: 600, color: task.status === "error" ? "#ff4d4f" : "#1890ff" }}>
+              <span style={{ fontWeight: 600, color: task.status === "error" ? "var(--crt-red)" : "var(--crt-blue)" }}>
                 {task.stage_message || (task.status === "error" ? "Tác vụ gặp lỗi" : "Đang xử lý nhận diện lời thoại...")}
               </span>
               <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                <span style={{ fontWeight: 700, color: task.status === "error" ? "#ff4d4f" : "inherit" }}>
+                <span style={{ fontWeight: 700, color: task.status === "error" ? "var(--crt-red)" : "inherit" }}>
                   {task.progress}%
                 </span>
                 {canEdit && (task.status === "pending" || task.status === "processing") && (
@@ -956,7 +1040,7 @@ export const ChapterDialoguesTab: React.FC<Props> = ({ chapter, pages, canEdit, 
               </div>
             )}
             {task.status === "error" && task.error_message && (
-              <div style={{ marginTop: 6, fontSize: 12, color: "#ff7875", wordBreak: "break-all" }}>
+              <div style={{ marginTop: 6, fontSize: 12, color: "var(--crt-red-soft)", wordBreak: "break-all" }}>
                 {task.error_message}
               </div>
             )}
@@ -1011,7 +1095,7 @@ export const ChapterDialoguesTab: React.FC<Props> = ({ chapter, pages, canEdit, 
                   type="primary"
                   loading={reorderPanelsMutation.isPending}
                   onClick={handleSavePanelOrder}
-                  style={{ background: "#52c41a", borderColor: "#52c41a", fontWeight: 600 }}
+                  style={{ background: "var(--crt-green)", borderColor: "var(--crt-green)", fontWeight: 600 }}
                 >
                   Lưu thứ tự
                 </Button>
@@ -1041,14 +1125,14 @@ export const ChapterDialoguesTab: React.FC<Props> = ({ chapter, pages, canEdit, 
                       alignItems: "center",
                       justifyContent: "space-between",
                       padding: "6px 10px",
-                      background: "rgba(255, 255, 255, 0.05)",
+                      background: "rgba(var(--crt-tint), 0.05)",
                       borderRadius: 6,
                       marginBottom: 8,
-                      borderLeft: "3px solid #1890ff",
+                      borderLeft: "3px solid var(--crt-blue)",
                     }}
                   >
                     <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                      <FileImageOutlined style={{ color: "#1890ff", fontSize: 13 }} />
+                      <FileImageOutlined style={{ color: "var(--crt-blue)", fontSize: 13 }} />
                       <span style={{ fontWeight: 700, fontSize: 12, color: "var(--crt-text)" }}>
                         Trang {page.page_number}
                       </span>
@@ -1072,7 +1156,7 @@ export const ChapterDialoguesTab: React.FC<Props> = ({ chapter, pages, canEdit, 
                               padding: "0 4px",
                               height: 22,
                               fontSize: 11,
-                              color: "#1890ff",
+                              color: "var(--crt-blue)",
                               display: "inline-flex",
                               alignItems: "center",
                               gap: 2,
@@ -1133,7 +1217,8 @@ export const ChapterDialoguesTab: React.FC<Props> = ({ chapter, pages, canEdit, 
               imageUrl={activePanel.image_url ?? ""}
               dialogues={selectedLive ? previewDialogues : localDialogues}
               selectedIndex={selectedDialogueIndex}
-              onSelectIndex={setSelectedDialogueIndex}
+              highlightIndex={hoveredDialogueIndex}
+              onSelectIndex={handleSelectFromCanvas}
               onAddDialogue={handleAddBox}
               onUpdateDialogue={handleUpdateDialogueItem}
               onDeleteDialogue={handleDeleteDialogueItem}
@@ -1243,7 +1328,7 @@ export const ChapterDialoguesTab: React.FC<Props> = ({ chapter, pages, canEdit, 
                     </Button>
                   </Tooltip>
                 )}
-                <Tooltip title={isDirty ? "Bấm để lưu vị trí bong bóng và nội dung lời thoại" : "Chưa có thay đổi nào cần lưu"}>
+                <Tooltip title={isDirty ? "Lưu vị trí bong bóng và nội dung lời thoại (Ctrl+S)" : "Chưa có thay đổi nào cần lưu"}>
                   <Button
                     type="primary"
                     size="small"
@@ -1253,7 +1338,7 @@ export const ChapterDialoguesTab: React.FC<Props> = ({ chapter, pages, canEdit, 
                     onClick={handleSaveDialogues}
                     style={
                       isDirty
-                        ? { background: "#52c41a", borderColor: "#52c41a", fontWeight: 600 }
+                        ? { background: "var(--crt-green)", borderColor: "var(--crt-green)", fontWeight: 600 }
                         : undefined
                     }
                   >
@@ -1265,7 +1350,10 @@ export const ChapterDialoguesTab: React.FC<Props> = ({ chapter, pages, canEdit, 
           </div>
 
           {/* Body Cột 3: Danh sách các câu thoại */}
-          <div style={{ flex: 1, overflowY: "auto", padding: 12, display: "flex", flexDirection: "column", gap: 12 }}>
+          <div
+            ref={dialogueListRef}
+            style={{ flex: 1, overflowY: "auto", padding: 12, display: "flex", flexDirection: "column", gap: 12 }}
+          >
             {localDialogues.length === 0 ? (
               <div style={{ padding: "40px 0", textAlign: "center" }}>
                 <Empty
@@ -1299,6 +1387,12 @@ export const ChapterDialoguesTab: React.FC<Props> = ({ chapter, pages, canEdit, 
                       canEdit={canEdit}
                       kindOptions={KIND_OPTIONS}
                       onSelect={() => setSelectedDialogueIndex(index)}
+                      onHover={(on) => setHoveredDialogueIndex(on ? index : null)}
+                      onTab={(step) => {
+                        const next = dialogueInput(index + step);
+                        next?.focus();
+                        return !!next;
+                      }}
                       onUpdate={(patch) => handleUpdateDialogueItem(index, patch)}
                       onDelete={() => handleDeleteDialogueItem(index)}
                       onMoveUp={() => handleMoveDialogue(index, index - 1)}
@@ -1329,6 +1423,18 @@ export const ChapterDialoguesTab: React.FC<Props> = ({ chapter, pages, canEdit, 
               </Button>
             )}
           </div>
+          {canEdit && localDialogues.length > 0 && (
+            <div
+              style={{
+                padding: "8px 14px",
+                borderTop: "1px solid var(--crt-border)",
+                fontSize: 11,
+                color: "var(--crt-muted)",
+              }}
+            >
+              <b>Tab</b> câu kế · <b>Ctrl+S</b> lưu · <b>Esc</b> rời ô chữ, rồi <b>Delete</b> xoá câu
+            </div>
+          )}
         </div>
         )}
       </div>
@@ -1343,7 +1449,7 @@ export const ChapterDialoguesTab: React.FC<Props> = ({ chapter, pages, canEdit, 
         cancelText="Hủy"
         title={
           <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-            <RobotOutlined style={{ color: "#1890ff" }} />
+            <RobotOutlined style={{ color: "var(--crt-blue)" }} />
             <span>Cấu hình Nhận diện Lời thoại & OCR</span>
           </div>
         }
