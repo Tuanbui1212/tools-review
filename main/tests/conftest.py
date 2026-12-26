@@ -157,6 +157,18 @@ INTERNAL_HEADERS = {"X-Internal-Token": get_settings().internal_api_token}
 
 
 @pytest.fixture(autouse=True)
+def _studio_on_plain_chapter(request: pytest.FixtureRequest, monkeypatch) -> None:
+    """Test M05 / M06 viết trước D088 cắt khung thẳng trên chapter: bỏ riêng bước kiểm tra
+    "phải là tư liệu con đã chốt", và bước khoá cắt khung khi đã có lời thoại (D090). Cả hai được
+    test thật ở test_materials.py."""
+    if request.node.path.name != "test_materials.py":
+        monkeypatch.setattr("app.services.project_access.ensure_studio", lambda chapter: None)
+        monkeypatch.setattr(
+            "app.services.chapter_panel_service.ensure_panels_open", lambda db, chapter: None
+        )
+
+
+@pytest.fixture(autouse=True)
 def _no_real_task_dispatch(monkeypatch: pytest.MonkeyPatch) -> list[dict]:
     """Test không đẩy task thật vào Redis (tránh worker dev đang chạy nhận task của DB test)."""
     sent: list[dict] = []

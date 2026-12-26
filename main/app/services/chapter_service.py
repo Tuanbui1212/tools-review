@@ -1,7 +1,7 @@
 import logging
 from collections.abc import Sequence
 
-from sqlalchemy import select
+from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -11,14 +11,22 @@ from app.core.media_url import sign_media_url
 from app.integrations.file_storage import sniff_mime
 from app.models.chapter import Chapter, ChapterPage
 from app.models.chapter_panel import ChapterPanel
+from app.models.upload_session import UploadSession
 from app.models.user import User
 from app.repositories.chapter_page_repository import ChapterPageRepository
 from app.repositories.chapter_panel_repository import ChapterPanelRepository
 from app.repositories.chapter_repository import ChapterRepository
 from app.repositories.project_member_repository import ProjectMemberRepository
 from app.repositories.project_repository import ProjectRepository
-from app.schemas.chapter import ChapterCreate, ChapterPageRead, ChapterUpdate
+from app.schemas.chapter import (
+    ChapterCreate,
+    ChapterListItem,
+    ChapterPageRead,
+    ChapterRead,
+    ChapterUpdate,
+)
 from app.services.image_ingest_service import ImageIngestService
+from app.services.material_service import MaterialService
 from app.services.project_access import ProjectAccess, lock_idle_chapter
 from app.services.storage_cleanup_service import StorageCleanupService
 
@@ -42,6 +50,7 @@ class ChapterService:
         self.member_repo = member_repo
         self.ingest_service = ingest_service or ImageIngestService()
         self.access = ProjectAccess(db)
+        self.materials = MaterialService(db)
 
     def _commit(self, *, number: int | None = None) -> None:
         try:
@@ -81,6 +90,20 @@ class ChapterService:
             offset=offset,
             limit=limit,
         )
+
+    def list_with_materials(
+        self, actor: User, project_id: int, **query
+    ) -> tuple[list[ChapterListItem], int]:
+        """Danh sách chapter kèm tư liệu con của từng chapter (bảng ở trang dự án)."""
+        chapters, total = self.list_chapters(actor, project_id, **query)
+        children = self.materials.materials_of([c.id for c in chapters])
+        items = [
+            ChapterListItem(
+                **ChapterRead.model_validate(c).model_dump(), materials=children.get(c.id, [])
+            )
+            for c in chapters
+        ]
+        return items, total
 
     def create_chapter(self, actor: User, project_id: int, data: ChapterCreate) -> Chapter:
         audit_note(
@@ -128,6 +151,11 @@ class ChapterService:
         after = data.model_dump(exclude_none=True)
         audit_note(changes=audit_changes({k: getattr(chapter, k) for k in after}, after))
 
+        if chapter.parent_id is not None and (data.chapter_number, data.status) != (None, None):
+            raise ConflictError(
+                "material_fixed", "Tư liệu con chỉ đổi được tên; mã và trạng thái do hệ thống đặt"
+            )
+
         new_number = data.chapter_number
         renumbered = new_number is not None and new_number != chapter.chapter_number
         if renumbered:
@@ -156,23 +184,51 @@ class ChapterService:
         return chapter
 
     def delete_chapter(self, actor: User, chapter_id: int) -> None:
-        """Xoá mềm (D026) + chuyển cả thư mục ảnh của chapter vào `_trash` trên Drive (D074).
+        """Xoá mềm (D026) + chuyển cả thư mục ảnh vào `_trash` trên Drive (D074).
+        Xoá cha thì xoá kèm mọi tư liệu con (D088).
 
         Không xoá khi chapter đang chạy task cắt khung / OCR (worker sẽ ghi vào chapter đã xoá).
         Chapter không còn hiện ở đâu; batch xoá hẳn chapter + ảnh sau TRASH_RETENTION_DAYS ngày.
         """
         chapter, _ = self.access.chapter_for_delete(actor, chapter_id)
         lock_idle_chapter(self.db, chapter)
-        self.chapter_repo.soft_delete(chapter, actor.id)
-        StorageCleanupService(self.db, self.ingest_service.storage).trash_chapter_folder(
-            chapter, f"chapter_deleted:{chapter.id}"
+        children = self.chapter_repo.lock_children(chapter.id)
+        for child in children:  # 1 con đang chạy thì không xoá gì cả
+            lock_idle_chapter(self.db, child)
+        if children:
+            audit_note(
+                message="Xoá {target} kèm {materials} tư liệu con{of_project}",
+                materials=len(children),
+                material_ids=[c.display_id for c in children],
+            )
+        # Đang có người tải ảnh vào chapter này: huỷ theo, họ được báo ở lượt gửi kế tiếp
+        self.db.execute(
+            update(UploadSession)
+            .where(UploadSession.chapter_id == chapter.id, UploadSession.status == "active")
+            .values(status="cancelled", closed_by="chapter_deleted", finished_at=func.now())
         )
+        self.chapter_repo.soft_delete(chapter, actor.id, children)
+
+        cleanup = StorageCleanupService(self.db, self.ingest_service.storage)
+        for item in (chapter, *children):
+            cleanup.trash_chapter_folder(item, f"chapter_deleted:{item.id}")
+        if chapter.parent_id is not None:
+            # Khung cắt từ trước khi có tư liệu con nằm trong thư mục của cha (migration 0020)
+            self.ingest_service.trash_files(self._inherited_panel_files(chapter), "panel_deleted")
+
+    def _inherited_panel_files(self, material: Chapter) -> list[str]:
+        stmt = select(ChapterPanel.image_path).where(
+            ChapterPanel.chapter_id == material.id,
+            ChapterPanel.image_path.is_not(None),
+            ChapterPanel.created_at < material.created_at,
+        )
+        return list(self.db.scalars(stmt))
 
     # -------------------------------------------------------------------- pages
 
     def check_can_upload(self, actor: User, chapter_id: int) -> None:
         """Kiểm tra quyền trước khi đọc file vào RAM; nhật ký cũng biết chapter nào khi 413."""
-        self.access.chapter_for_edit(actor, chapter_id)
+        self.access.source_for_edit(actor, chapter_id)
 
     def upload_images(
         self,
@@ -215,7 +271,7 @@ class ChapterService:
         Khoá dòng chapter suốt quá trình: 2 lần upload cùng lúc không thể lấy trùng số trang.
         Ghi DB lỗi thì xoá các file vừa đưa lên Drive (không để file mồ côi).
         """
-        chapter, _ = self.access.chapter_for_edit(actor, chapter_id)
+        chapter, _ = self.access.source_for_edit(actor, chapter_id)
         lock_idle_chapter(self.db, chapter)
 
         current_max = self.page_repo.get_max_page_number(chapter.id)
@@ -248,6 +304,7 @@ class ChapterService:
     def list_pages(self, actor: User, chapter_id: int) -> list[ChapterPageRead]:
         chapter, _ = self.access.chapter_for_view(actor, chapter_id)
         pages = self.page_repo.list_by_chapter(chapter.id)
+        used_by = self.materials.used_by(chapter.id)
 
         results: list[ChapterPageRead] = []
         for p in pages:
@@ -267,6 +324,8 @@ class ChapterService:
                 is_duplicate_hash=p.is_duplicate_hash,
                 panel_status=p.panel_status,
                 panel_error=p.panel_error,
+                source_page_id=p.source_page_id,
+                used_by=used_by.get(p.id, []),
                 file_url=file_url,
                 created_at=p.created_at,
             )
@@ -276,7 +335,7 @@ class ChapterService:
     def reorder_pages(
         self, actor: User, chapter_id: int, page_ids: list[int]
     ) -> list[ChapterPageRead]:
-        chapter, _ = self.access.chapter_for_edit(actor, chapter_id)
+        chapter, _ = self.access.source_for_edit(actor, chapter_id)
         lock_idle_chapter(self.db, chapter)
         audit_note(pages=len(page_ids))
         try:
@@ -290,7 +349,7 @@ class ChapterService:
         return self.list_pages(actor, chapter.id)
 
     def delete_page(self, actor: User, chapter_id: int, page_id: int) -> None:
-        chapter, _ = self.access.chapter_for_edit(actor, chapter_id)
+        chapter, _ = self.access.source_for_edit(actor, chapter_id)
         lock_idle_chapter(self.db, chapter)
 
         page = self.page_repo.get_by_id(page_id)
@@ -298,6 +357,7 @@ class ChapterService:
             raise NotFoundError("page_not_found", "Không tìm thấy trang ảnh")
         audit_note(target_name=f"Trang {page.page_number}", filename=page.original_filename)
 
+        self.materials.release_pages(chapter, [page.id])
         files = [page.file_path, *self._panel_image_paths(page_id=page.id)]
         self.page_repo.delete_page_and_reindex(chapter, page)
         # Panel của trang bị xoá đã bị xoá theo (CASCADE) -> đánh số lại để không bị nhảy cóc
@@ -307,9 +367,12 @@ class ChapterService:
 
     def clear_all_pages(self, actor: User, chapter_id: int) -> None:
         """Xoá mọi trang của chapter, kèm ảnh panel đã cắt (vào _trash trên Drive, D074)."""
-        chapter, _ = self.access.chapter_for_edit(actor, chapter_id)
+        chapter, _ = self.access.source_for_edit(actor, chapter_id)
         lock_idle_chapter(self.db, chapter)
 
+        self.materials.release_pages(
+            chapter, [p.id for p in self.page_repo.list_by_chapter(chapter.id)]
+        )
         panel_files = self._panel_image_paths(chapter_id=chapter.id)
         page_files = self.page_repo.clear_all_pages(chapter)
         audit_note(

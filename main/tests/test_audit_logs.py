@@ -439,6 +439,61 @@ def test_every_action_writes_exactly_one_readable_row(
         f"Sắp xếp lại trang của chapter 9 {of}",
         json={"page_ids": page9[::-1]},
     )
+
+    # --- tải ảnh theo phiên (D089): mở, gửi ảnh, báo còn sống không ghi; hoàn tất / huỷ ghi 1 dòng
+    for close, action, message in (
+        ("finish", "chapter.upload_images", f"Tải 1 ảnh lên chapter 9 {of}"),
+        ("cancel", "chapter.upload_cancel", f"Huỷ tải ảnh lên chapter 9 {of}, bỏ 1 ảnh đã tải"),
+    ):
+        up = w.call("POST", f"/chapters/{c9}/uploads", json={"total_files": 1}).json()
+        base = f"/uploads/{up['id']}"
+        w.call("POST", f"{base}/files", files=files, data={"keys": ["k1"]})
+        w.call("POST", f"{base}/ping")
+        assert logs() == []
+        body = {"json": {"keys": ["k1"]}, "status": 200} if close == "finish" else {"status": 204}
+        step("POST", f"{base}/{close}", action, message, **body)
+    w.call("POST", f"{base}/files", files=files, data={"keys": ["k1"]})
+    row = one()  # bước giữa chừng bị lỗi thì vẫn ghi
+    assert (row.action, row.error_code) == ("chapter.upload_images", "upload_closed")
+
+    # --- tư liệu con (D088)
+    res, row = step(
+        "POST",
+        f"/chapters/{c9}/materials",
+        "material.create",
+        f"Tạo tư liệu con 2-C001 từ chapter 9 {of}",
+        status=201,
+        json={"page_ids": page9},
+    )
+    child = res.json()["id"]
+    assert row.detail == {"display_id": "2-C001", "pages": 3}
+    for method, sub, action, verb in (
+        ("PUT", "pages", "material.save_pages", "Lưu lựa chọn ảnh của"),
+        ("POST", "confirm", "material.confirm", "Chốt"),
+    ):
+        _, row = step(
+            method,
+            f"/materials/{child}/{sub}",
+            action,
+            f"{verb} tư liệu con 2-C001 {of}",
+            json={"page_ids": page9[:2]},
+        )
+        assert (row.chapter_id, row.target_name) == (child, "Tư liệu con 2-C001")
+    res, _ = step(
+        "POST",
+        f"/materials/{child}/duplicate",
+        "material.create",
+        f"Tạo tư liệu con 2-C002 từ tư liệu con 2-C001 {of}",
+        status=201,
+    )
+    for material_id, name in ((child, "2-C001"), (res.json()["id"], "2-C002")):
+        step(
+            "DELETE",
+            f"/chapters/{material_id}",
+            "chapter.delete",
+            f"Xoá tư liệu con {name} {of}",
+            status=204,
+        )
     step(
         "DELETE",
         f"/chapters/{c9}/pages/{page9[2]}",
@@ -451,7 +506,7 @@ def test_every_action_writes_exactly_one_readable_row(
         "DELETE",
         f"/chapters/{c9}/pages",
         "chapter.clear_pages",
-        f"Xoá hết 2 trang của chapter 9 {of}",
+        f"Xoá hết 3 trang của chapter 9 {of}",
         status=204,
     )
     step("DELETE", f"/chapters/{c9}", "chapter.delete", f"Xoá chapter 9 {of}", status=204)

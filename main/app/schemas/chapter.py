@@ -40,6 +40,8 @@ class ChapterPageRead(BaseModel):
     is_duplicate_hash: bool
     panel_status: str | None = None
     panel_error: str | None = None
+    source_page_id: int | None = None  # trang của tư liệu con: lấy từ trang nào của cha
+    used_by: list[str] = []  # mã các tư liệu con đã chốt đang dùng ảnh này
     file_url: str | None = None
     created_at: datetime
 
@@ -49,17 +51,59 @@ class ChapterRead(BaseModel):
 
     id: int
     project_id: int
+    parent_id: int | None
+    display_id: str
     chapter_number: int
     title: str | None
     status: ChapterStatus
     total_pages: int
     created_by_id: int | None
+    confirmed_at: datetime | None
     created_at: datetime
     updated_at: datetime
 
 
+# Tư liệu con đang ở bước nào (suy ra ở material_service._stage). Chưa có "hoàn thành": chỉ dùng khi
+# đã ra thành phẩm cuối, tức sau các bước giọng đọc / dựng video sẽ làm sau
+MaterialStage = Literal[
+    "draft",
+    "ready",
+    "cutting_panels",
+    "panels_error",
+    "panels_done",
+    "reading_dialogues",
+    "dialogues_error",
+    "dialogues_partial",
+    "dialogues_done",
+]
+
+
+class MaterialRead(ChapterRead):
+    """Tư liệu con (D088)."""
+
+    stage: MaterialStage
+    panels_locked: bool  # đã sang bước đọc thoại: không cắt / sửa khung nữa (D090)
+    created_by_name: str | None
+    panel_count: int
+    dialogue_count: int
+
+
+class ChapterListItem(ChapterRead):
+    materials: list[MaterialRead] = []
+
+
+class MaterialSelection(BaseModel):
+    page_ids: list[int] = Field(
+        ..., min_length=1, max_length=10_000, description="Id các trang của tư liệu cha được chọn"
+    )
+
+
+class MaterialCreate(MaterialSelection):
+    title: str | None = Field(default=None, max_length=255, pattern=NO_NUL)
+
+
 class ChapterListResponse(BaseModel):
-    items: list[ChapterRead]
+    items: list[ChapterListItem]
     total: int
 
 

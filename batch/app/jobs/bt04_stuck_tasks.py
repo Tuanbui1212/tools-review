@@ -11,6 +11,8 @@
 | QUEUE_BUSY     | chờ quá 30 phút vì worker bận                           | giữ nguyên, báo  |
 | NO_PROGRESS    | worker còn sống nhưng % đứng yên 30 phút                | giữ nguyên, báo  |
 
+Cuối mỗi lượt: huỷ lần tải ảnh bị bỏ dở (app/jobs/bt04_uploads.py, D089).
+
 Mỗi task xử lý trong 1 transaction riêng: khoá dòng, kiểm tra LẠI, rồi mới đóng. Task chạy lại
 được tạo cùng transaction với việc đóng task cũ, commit xong mới đẩy vào hàng đợi.
 """
@@ -25,12 +27,14 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
+from crt_shared.file_storage import FileStorage
 from crt_shared.pipeline_store import ACTIVE_STATUSES, PipelineStore, Publisher
 from sqlalchemy import insert, select, update
 from sqlalchemy.orm import Session
 
 from app.audit import batch_audit
 from app.config import StuckConfig
+from app.jobs import bt04_uploads
 from app.jobs.base import JobContext, JobResult
 from app.queue import QueueSnapshot
 from app.tables import tables
@@ -201,6 +205,7 @@ class StuckTaskJob:
         revoke: Callable[[str], None],
         send: Callable[..., None],
         inspect: Callable[[Iterable[str]], QueueSnapshot | None],
+        storage: Callable[[], FileStorage],
     ) -> None:
         self.cfg = cfg
         self.tz = tz
@@ -208,6 +213,7 @@ class StuckTaskJob:
         self.revoke = revoke
         self.send = send
         self.inspect = inspect
+        self.storage = storage
         self._suspects: dict[int, str] = {}
         self._last_run: datetime | None = None
 
@@ -255,6 +261,13 @@ class StuckTaskJob:
                 result.error_keys.add(f"{task['task_id']}:{type(exc).__name__}")
                 logger.exception("BT-04: không xử lý được task %s", task["task_id"])
         self._suspects = suspects
+        try:
+            minutes = self.cfg.upload_silent_minutes
+            bt04_uploads.run(ctx, self.storage(), minutes, result, woke_up=woke_up)
+        except Exception as exc:  # noqa: BLE001 - không làm mất kết quả phần task ở trên
+            result.errors.append(f"tải ảnh dở: {type(exc).__name__}: {exc}")
+            result.error_keys.add(f"uploads:{type(exc).__name__}")
+            logger.exception("BT-04: lỗi khi dọn lần tải ảnh bỏ dở")
         return result
 
     @staticmethod

@@ -37,14 +37,14 @@ def list_chapters(
     page_size: Annotated[int, Query(ge=1, le=100)] = 50,
 ) -> ChapterListResponse:
     offset = (page - 1) * page_size
-    items, total = service.list_chapters(
+    items, total = service.list_with_materials(
         actor,
         project_id,
         status_filter=status_filter,
         offset=offset,
         limit=page_size,
     )
-    return ChapterListResponse(items=list(items), total=total)
+    return ChapterListResponse(items=items, total=total)
 
 
 @router.post(

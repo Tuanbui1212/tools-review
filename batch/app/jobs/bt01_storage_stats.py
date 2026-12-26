@@ -31,7 +31,8 @@ INSERT INTO material_files (project_id, chapter_id, storage_ref, media_type, rol
 SELECT c.project_id, c.id, p.file_path, 'image', 'page', p.mime_type, p.file_size_bytes,
     p.width, p.height, p.file_hash, p.created_at
 FROM chapter_pages p JOIN chapters c ON c.id = p.chapter_id
-WHERE starts_with(p.file_path, :prefix)
+-- trang của tư liệu con trỏ chung file với cha: file tính cho cha (D088)
+WHERE starts_with(p.file_path, :prefix) AND c.parent_id IS NULL
 UNION ALL
 SELECT c.project_id, c.id, p.image_path, 'image', 'panel', NULL, NULL, NULL, NULL, NULL,
     p.created_at

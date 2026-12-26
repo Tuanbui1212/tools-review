@@ -8,6 +8,7 @@ from sqlalchemy import (
     DateTime,
     ForeignKey,
     Index,
+    Integer,
     Text,
     func,
 )
@@ -58,6 +59,8 @@ class Project(IdMixin, TimestampMixin, Base):
         Text, default="review_script", server_default="review_script"
     )
     settings: Mapped[dict] = mapped_column(JsonType, default=dict, server_default="{}")
+    # Số mã hiển thị đã cấp cho chapter; trigger trong DB tăng, không dùng lại (D088)
+    chapter_seq: Mapped[int] = mapped_column(Integer, server_default="0", nullable=False)
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     # PostgreSQL tự tính từ deleted_at (D082), không gán tay
     is_deleted: Mapped[bool] = mapped_column(

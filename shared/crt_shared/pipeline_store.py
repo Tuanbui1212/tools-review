@@ -39,7 +39,7 @@ from sqlalchemy.orm import Session
 
 from crt_shared.audit_log import write_audit_safe
 from crt_shared.errors import DataInvalidError, DataNotFoundError, FileMissingError
-from crt_shared.file_storage import FileStorage, sniff_mime
+from crt_shared.file_storage import FileStorage, folder_key, sniff_mime
 from crt_shared.material_files import image_size, media_type_of, register_files
 from crt_shared.panel_image import crop_panel, open_image
 
@@ -228,7 +228,9 @@ class PipelineStore:
         if self.storage.owns(current):
             return current  # type: ignore[return-value]
         folder = self.storage.chapter_folder(
-            chapter["project_id"], chapter["chapter_number"], current
+            chapter["project_id"],
+            folder_key(chapter["parent_id"], chapter["chapter_number"], chapter["display_id"]),
+            current,
         )
         c = self.t["chapters"]
         self.db.execute(update(c).where(c.c.id == chapter["id"]).values(storage_dir=folder))
@@ -303,7 +305,8 @@ class PipelineStore:
         row = (
             self.db.execute(
                 text(
-                    "SELECT p.name AS project_name, c.chapter_number, u.username AS started_by"
+                    "SELECT p.name AS project_name, c.chapter_number, c.parent_id,"
+                    " c.display_id, u.username AS started_by"
                     " FROM pipeline_tasks t JOIN projects p ON p.id = t.project_id"
                     " LEFT JOIN chapters c ON c.id = t.chapter_id"
                     " LEFT JOIN users u ON u.id = t.created_by WHERE t.id = :id"
@@ -314,7 +317,9 @@ class PipelineStore:
             .one()
         )
         name = TASK_LABELS.get(task["task_type"], f"Tác vụ {task['task_type']}")
-        if row["chapter_number"] is not None:
+        if row["parent_id"] is not None:
+            name += f" tư liệu con {row['display_id']}"
+        elif row["chapter_number"] is not None:
             name += f" chapter {row['chapter_number']}"
         return {
             **row,

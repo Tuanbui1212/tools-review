@@ -44,7 +44,7 @@ class ImageIngestService:
     def ensure_chapter_folder(self, chapter: Chapter) -> str:
         """Thư mục chapter trên Drive (Project_x/Chapter_y); lưu mã vào chapter.storage_dir."""
         folder = self.storage.chapter_folder(
-            chapter.project_id, chapter.chapter_number, chapter.storage_dir
+            chapter.project_id, chapter.folder_key, chapter.storage_dir
         )
         chapter.storage_dir = folder
         return folder
@@ -108,6 +108,15 @@ class ImageIngestService:
         file_hash = hashlib.sha256(content).hexdigest()
         return width, height, mime_type, file_hash
 
+    @staticmethod
+    def stored_filename(prefix: str, original_name: str, mime_type: str, file_hash: str) -> str:
+        """Tên file trên Drive. Mã ngẫu nhiên: số trang đổi khi xoá / sắp lại trang nhưng tên file
+        thì không, nên không có nó 2 trang có thể trùng tên file và ghi đè ảnh của nhau."""
+        ext = Path(original_name).suffix.lower()
+        if ext not in ALLOWED_EXTENSIONS:
+            ext = ".jpg" if mime_type == "image/jpeg" else ".png"
+        return f"{prefix}_{file_hash[:8]}_{uuid.uuid4().hex[:6]}{ext}"
+
     def process_raw_images(
         self,
         chapter: Chapter,
@@ -141,13 +150,9 @@ class ImageIngestService:
             is_duplicate = file_hash in existing_hashes
             existing_hashes.add(file_hash)
 
-            ext = Path(original_filename).suffix.lower()
-            if ext not in ALLOWED_EXTENSIONS:
-                ext = ".jpg" if mime_type == "image/jpeg" else ".png"
-
-            # Mã ngẫu nhiên: số trang đổi khi xoá / sắp lại trang nhưng tên file thì không,
-            # nên không có nó 2 trang có thể trùng tên file và ghi đè ảnh của nhau.
-            saved_filename = f"page_{page_idx:04d}_{file_hash[:8]}_{uuid.uuid4().hex[:6]}{ext}"
+            saved_filename = self.stored_filename(
+                f"page_{page_idx:04d}", original_filename, mime_type, file_hash
+            )
             items_to_process.append(
                 {
                     "page_number": page_idx,

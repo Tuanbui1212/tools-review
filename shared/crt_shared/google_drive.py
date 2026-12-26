@@ -104,7 +104,7 @@ class GoogleDriveClient:
             return self.find_or_create_folder(name, parent_id=self.root_folder())
         return self.find_folder(name, parent_id=self.root_folder())
 
-    def create_chapter_folder(self, project_id: int, chapter_number: int) -> str:
+    def create_chapter_folder(self, project_id: int, chapter_number: int | str) -> str:
         """Tạo thư mục MỚI cho chapter: ComicReviewTool / Project_{id} / Chapter_{number}.
 
         Luôn tạo mới (không dùng lại thư mục cùng tên): chapter cũ đã xoá cùng số không bao giờ

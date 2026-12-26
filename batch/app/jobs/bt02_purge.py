@@ -38,6 +38,7 @@ CHAPTER_TABLES = (
     "chapter_panels",
     "chapter_pages",
     "material_files",
+    "upload_sessions",  # kèm upload_files (ON DELETE CASCADE)
 )
 PROJECT_TABLES = (
     "pipeline_tasks",
@@ -51,19 +52,21 @@ PROJECT_TABLES = (
 # Đọc trước khi xoá, để viết nhật ký
 _COUNTS = """
     (SELECT count(*) FROM chapter_pages g JOIN chapters x ON x.id = g.chapter_id
-        WHERE {0}) AS pages,
+        WHERE {0} AND ({1})) AS pages,
     (SELECT count(*) FROM chapter_panels n JOIN chapters x ON x.id = n.chapter_id
         WHERE {0}) AS panels
 """
 _PROJECT_INFO = f"""
 SELECT p.id AS project_id, p.name AS project_name, p.deleted_at, u.username AS deleted_by,
-    (SELECT count(*) FROM chapters x WHERE x.project_id = p.id) AS chapters,
-    {_COUNTS.format("x.project_id = p.id")}
+    (SELECT count(*) FROM chapters x WHERE x.project_id = p.id AND x.parent_id IS NULL) AS chapters,
+    {_COUNTS.format("x.project_id = p.id", "x.parent_id IS NULL")}
 FROM projects p LEFT JOIN users u ON u.id = p.deleted_by WHERE p.id = :id
 """
 _CHAPTER_INFO = f"""
-SELECT p.id AS project_id, p.name AS project_name, c.chapter_number, c.deleted_at,
-    u.username AS deleted_by, {_COUNTS.format("x.id = c.id")}
+SELECT p.id AS project_id, p.name AS project_name, c.deleted_at,
+    CASE WHEN c.parent_id IS NULL THEN 'chapter ' || c.chapter_number
+        ELSE 'tư liệu con ' || c.display_id END AS label,
+    u.username AS deleted_by, {_COUNTS.format("x.id = c.id", "TRUE")}
 FROM chapters c JOIN projects p ON p.id = c.project_id LEFT JOIN users u ON u.id = c.deleted_by
 WHERE c.id = :id
 """
@@ -97,6 +100,8 @@ class PurgeJob:
             stmt = select(t.c.id).where(t.c.deleted_at <= self.cutoff).order_by(t.c.deleted_at)
             if table == "projects":
                 stmt = stmt.where(t.c.purged_at.is_(None))
+            else:  # tư liệu con trước, cha sau (D088)
+                stmt = stmt.order_by(None).order_by(t.c.parent_id.is_(None), t.c.deleted_at)
             return list(db.scalars(stmt))
 
     def _guard(self, label: str, item_id: int, fn: Callable[[int], bool]) -> None:
@@ -267,6 +272,10 @@ class PurgeJob:
     def _purge_chapter(self, chapter_id: int) -> bool:
         with self.ctx.sessions() as db:
             c = tables(db)["chapters"]
+            if not self.ctx.dry_run and db.scalar(
+                select(exists().where(c.c.parent_id == chapter_id))
+            ):
+                raise RuntimeError("còn tư liệu con chưa xoá xong")
             if not self._start(db, c, chapter_id):
                 return False
             folder = db.scalar(select(c.c.storage_dir).where(c.c.id == chapter_id))
@@ -286,12 +295,12 @@ class PurgeJob:
             self._audit_purged(
                 db,
                 "batch.chapter_purged",
-                f"chapter {row.chapter_number} của dự án “{row.project_name}”",
+                f"{row.label} của dự án “{row.project_name}”",
                 row,
                 {"pages": row.pages, "panels": row.panels},
                 target_type="chapter",
                 target_id=chapter_id,
-                target_name=f"Chapter {row.chapter_number}",
+                target_name=row.label[0].upper() + row.label[1:],
                 chapter_id=chapter_id,
             )
             self._commit_freed(db)
@@ -328,7 +337,8 @@ class PurgeJob:
         within = any_(bindparam("refs", refs, type_=ARRAY(VARCHAR)))
         page = exists().where(t["chapter_pages"].c.file_path == within)
         panel = exists().where(t["chapter_panels"].c.image_path == within)
-        if db.scalar(select(or_(page, panel))):
+        upload = exists().where(t["upload_files"].c.file_path == within)
+        if db.scalar(select(or_(page, panel, upload))):
             return "trang / khung còn dùng"
         folder = exists().where(t["chapters"].c.storage_dir == within)
         return "chứa thư mục của chapter còn trong DB" if db.scalar(select(folder)) else None

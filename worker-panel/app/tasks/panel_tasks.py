@@ -155,6 +155,23 @@ def extract_panels_task(
         # Kết quả từng trang gửi kèm tiến độ -> web hiện ngay (bản xem trước, CHƯA lưu DB)
         live_pages: list[dict] = []
         run_page_ids = [p["id"] for p in pages]
+
+        def _live_result() -> dict:
+            # parallel: số trang cắt cùng lúc, web dựa vào đó để biết trang nào đang cắt / đang chờ
+            return {
+                "live": True,
+                "run_page_ids": run_page_ids,
+                "parallel": threads,
+                "pages": list(live_pages),
+            }
+
+        data.update_task_progress(
+            task_id,
+            5,
+            f"Đang cắt khung trang 0/{total_pages}...",
+            status="processing",
+            result=_live_result(),
+        )
         log_task(f"Cắt {total_pages} trang, {threads} trang cùng lúc.")
         with concurrent.futures.ThreadPoolExecutor(max_workers=threads) as pool:
             # copy_context: dòng log trong luồng con vẫn mang mã task
@@ -179,7 +196,7 @@ def extract_panels_task(
                     int(done / total_pages * 90) + 5,
                     f"Đang cắt khung trang {done}/{total_pages}...",
                     status="processing",
-                    result={"live": True, "run_page_ids": run_page_ids, "pages": list(live_pages)},
+                    result=_live_result(),
                 )
                 # Người dùng huỷ -> các trang chưa bắt đầu bỏ qua luôn
                 if not data.is_task_active(task_id):

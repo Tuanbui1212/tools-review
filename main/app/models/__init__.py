@@ -11,6 +11,7 @@ from app.models.project import Project, ProjectInvitation, ProjectMember
 from app.models.project_glossary import ProjectGlossary
 from app.models.refresh_token import RefreshToken
 from app.models.storage_connection import StorageConnection
+from app.models.upload_session import UploadFile, UploadSession
 from app.models.user import User
 
 __all__ = [
@@ -31,5 +32,7 @@ __all__ = [
     "RefreshToken",
     "StorageConnection",
     "StorageDailyStat",
+    "UploadFile",
+    "UploadSession",
     "User",
 ]

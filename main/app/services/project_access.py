@@ -6,11 +6,14 @@ Mọi nơi đều đi qua ProjectPolicy (M02) để luật phân quyền chỉ c
 - Dự án đã xoá mềm: chỉ xem được, mọi thao tác sửa -> 409 `project_archived` (D061).
 """
 
+from sqlalchemy import exists, or_, select
 from sqlalchemy.orm import Session
 
 from app.core.audit import audit_note
 from app.core.errors import ConflictError, ForbiddenError, NotFoundError
 from app.models.chapter import Chapter
+from app.models.chapter_panel import ChapterPanel
+from app.models.panel_dialogue import PanelDialogue
 from app.models.pipeline_task import PipelineTask
 from app.models.project import Project
 from app.models.user import User
@@ -75,6 +78,23 @@ class ProjectAccess:
         self._check_edit(actor, project, "Bạn không có quyền chỉnh sửa chapter này")
         return chapter, project
 
+    def source_for_edit(self, actor: User, chapter_id: int) -> tuple[Chapter, Project]:
+        """Sửa bộ ảnh gốc: chỉ ở tư liệu cha. Ảnh của tư liệu con chọn từ cha (D088)."""
+        chapter, project = self.chapter_for_edit(actor, chapter_id)
+        if chapter.parent_id is not None:
+            raise ConflictError(
+                "material_pages_locked",
+                f"Không sửa ảnh trực tiếp trong tư liệu con {chapter.display_id}. "
+                "Hãy thêm, xoá, sắp xếp ảnh ở chapter gốc.",
+            )
+        return chapter, project
+
+    def studio_for_edit(self, actor: User, chapter_id: int) -> tuple[Chapter, Project]:
+        """Cắt khung / đọc thoại: chỉ trong tư liệu con đã chốt (D088)."""
+        chapter, project = self.chapter_for_edit(actor, chapter_id)
+        ensure_studio(chapter)
+        return chapter, project
+
     def chapter_for_delete(self, actor: User, chapter_id: int) -> tuple[Chapter, Project]:
         chapter, project = self.chapter_for_view(actor, chapter_id)
         membership = self.members.get_membership(project.id, actor.id)
@@ -103,6 +123,34 @@ class ProjectAccess:
             )
 
 
+def ensure_studio(chapter: Chapter) -> None:
+    if chapter.parent_id is None:
+        raise ConflictError(
+            "material_required",
+            "Cắt khung và đọc lời thoại làm trong tư liệu con. Hãy chọn ảnh để tạo tư liệu con.",
+        )
+    if chapter.confirmed_at is None:
+        raise ConflictError(
+            "material_not_confirmed",
+            f"Tư liệu con {chapter.display_id} chưa chốt. Hãy xác nhận danh sách ảnh trước.",
+        )
+
+
+def ensure_panels_open(db: Session, chapter: Chapter) -> None:
+    """Đã có kết quả đọc thoại thì khoá bước cắt khung (D090): cắt lại sẽ làm khung và lời thoại
+    lệch nhau. Gọi sau `lock_idle_chapter`, để không chen vào giữa lúc OCR vừa bắt đầu."""
+    started = or_(
+        exists().where(ChapterPanel.chapter_id == chapter.id, ChapterPanel.ocr_status.is_not(None)),
+        exists().where(PanelDialogue.chapter_id == chapter.id),
+    )
+    if db.scalar(select(started)):
+        raise ConflictError(
+            "panels_locked",
+            f"Tư liệu con {chapter.display_id} đã sang bước đọc lời thoại nên không cắt hay sửa "
+            "khung được nữa.",
+        )
+
+
 def lock_idle_chapter(db: Session, chapter: Chapter) -> None:
     """Khoá dòng chapter rồi kiểm tra chapter không có task cắt khung / OCR đang chạy.
 
@@ -115,13 +163,15 @@ def lock_idle_chapter(db: Session, chapter: Chapter) -> None:
         raise NotFoundError("chapter_not_found", "Không tìm thấy chapter")
     active = PipelineTaskRepository(db).get_active_for_chapter(chapter.id)
     if active is not None:
-        raise_chapter_busy(active)
+        raise_chapter_busy(active, locked)
 
 
-def raise_chapter_busy(task: PipelineTask) -> None:
+def raise_chapter_busy(task: PipelineTask, chapter: Chapter | None = None) -> None:
     label = TASK_LABELS.get(task.task_type, task.task_type)
+    is_child = chapter is not None and chapter.parent_id is not None
+    name = f"Tư liệu con {chapter.display_id}" if is_child else "Chapter"
     raise ConflictError(
         "chapter_busy",
-        f"Chapter đang chạy tác vụ {label}. Hãy chờ tác vụ xong hoặc huỷ tác vụ trước.",
+        f"{name} đang chạy tác vụ {label}. Hãy chờ tác vụ xong hoặc huỷ tác vụ trước.",
         {"task_id": task.task_id, "task_type": task.task_type},
     )

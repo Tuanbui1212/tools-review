@@ -15,6 +15,7 @@ class StuckConfig:
     hard_limit_minutes: int = 360
     sync_minutes: int = 5
     no_progress_minutes: int = 30
+    upload_silent_minutes: int = 15
 
 
 class Settings(BaseSettings):
@@ -52,6 +53,8 @@ class Settings(BaseSettings):
     task_sync_stale_minutes: int = 5  # task đồng bộ bị bỏ dở
     task_no_progress_minutes: int = 30  # % đứng yên: chỉ cảnh báo
 
+    upload_silent_minutes: int = Field(default=15, ge=2)  # đang tải ảnh mà Web im lặng (D089)
+
     # BT-02 (D082): dữ liệu xoá mềm / mục trong `_trash` quá số ngày này bị xoá VẬT LÝ.
     # PHẢI trùng giá trị của Main (Main dùng để chặn khôi phục dự án quá hạn).
     trash_retention_days: int = Field(default=7, ge=1)
@@ -84,6 +87,7 @@ class Settings(BaseSettings):
             hard_limit_minutes=self.task_hard_limit_minutes,
             sync_minutes=self.task_sync_stale_minutes,
             no_progress_minutes=self.task_no_progress_minutes,
+            upload_silent_minutes=self.upload_silent_minutes,
         )
 
 

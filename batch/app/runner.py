@@ -9,7 +9,7 @@
 | BT-01 | 01:00               | đối chiếu file với Drive, tổng hợp dung lượng                 |
 | BT-02 | 02:00               | xoá vật lý dữ liệu đã xoá mềm quá TRASH_RETENTION_DAYS ngày   |
 | BT-03 | 03:00               | xoá nhật ký hoạt động quá hạn                                 |
-| BT-04 | mỗi phút            | bắt task kẹt                                                  |
+| BT-04 | mỗi phút            | bắt task kẹt, huỷ lần tải ảnh bị bỏ dở                        |
 
 Hai luồng: BT-04 chạy riêng, nên lượt xoá đêm kéo dài không làm ngừng việc bắt task kẹt.
 Chạy nhiều bản batch cùng lúc vẫn an toàn: chỉ bản giữ khoá "leader" mới làm việc; bản kia chờ,
@@ -119,6 +119,7 @@ class BatchRunner:
             revoke=self._revoke,
             send=self._send,
             inspect=self._inspect,
+            storage=lambda: self.storage,
         )
 
     def _context(

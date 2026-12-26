@@ -31,7 +31,7 @@ from app.schemas.chapter_panel import (
 )
 from app.services.image_ingest_service import ImageIngestService
 from app.services.pipeline_task_service import PipelineTaskService
-from app.services.project_access import ProjectAccess, lock_idle_chapter
+from app.services.project_access import ProjectAccess, ensure_panels_open, lock_idle_chapter
 
 logger = logging.getLogger(__name__)
 
@@ -73,7 +73,7 @@ class ChapterPanelService:
         return ProjectAccess(self.db).chapter_for_view(actor, chapter_id)
 
     def _ensure_chapter_edit_access(self, actor: User, chapter_id: int) -> tuple[Chapter, Project]:
-        return ProjectAccess(self.db).chapter_for_edit(actor, chapter_id)
+        return ProjectAccess(self.db).studio_for_edit(actor, chapter_id)
 
     def trigger_extract_panels(
         self, actor: User, chapter_id: int, page_ids: list[int] | None = None
@@ -98,6 +98,7 @@ class ChapterPanelService:
 
         # Khoá chapter + chặn chạy chồng (đang cắt khung / đang OCR) -> 409 chapter_busy
         lock_idle_chapter(self.db, chapter)
+        ensure_panels_open(self.db, chapter)
 
         # Cập nhật trạng thái chapter -> processing (commit cùng bản ghi task bên dưới)
         chapter.status = "processing"
@@ -145,6 +146,7 @@ class ChapterPanelService:
         audit_note(target_name=f"Trang {page.page_number}")
         chapter, _ = self._ensure_chapter_edit_access(actor, page.chapter_id)
         lock_idle_chapter(self.db, chapter)
+        ensure_panels_open(self.db, chapter)
         # Trong lúc chờ khoá, người khác có thể đã xoá trang này
         page = self.db.get(ChapterPage, page_id, populate_existing=True)
         if page is None:
@@ -397,6 +399,7 @@ class ChapterPanelService:
         # Kiểm tra chapter rảnh rồi nhả khoá NGAY: worker cần ghi panel vào chapter này
         # trong lúc Main đang chờ (giữ khoá sẽ tự chặn chính worker).
         lock_idle_chapter(self.db, chapter)
+        ensure_panels_open(self.db, chapter)
         self.db.commit()
 
         self._run_sync(

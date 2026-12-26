@@ -35,11 +35,13 @@ from app.services.auth_service import AuthService
 from app.services.chapter_panel_service import ChapterPanelService
 from app.services.chapter_service import ChapterService
 from app.services.health_service import HealthService
+from app.services.material_service import MaterialService
 from app.services.panel_dialogue_service import PanelDialogueService
 from app.services.pipeline_task_service import PipelineTaskService
 from app.services.project_glossary_service import ProjectGlossaryService
 from app.services.project_service import ProjectService
 from app.services.storage_connection_service import StorageConnectionService
+from app.services.upload_session_service import UploadSessionService
 from app.services.user_service import UserService
 
 DbSession = Annotated[Session, Depends(get_db)]
@@ -173,8 +175,16 @@ def get_chapter_service(db: DbSession) -> ChapterService:
     )
 
 
+def get_upload_session_service(db: DbSession) -> UploadSessionService:
+    return UploadSessionService(db, get_chapter_service(db))
+
+
 def get_pipeline_task_service(db: DbSession) -> PipelineTaskService:
     return PipelineTaskService(db)
+
+
+def get_material_service(db: DbSession) -> MaterialService:
+    return MaterialService(db)
 
 
 def get_chapter_panel_service(db: DbSession) -> ChapterPanelService:

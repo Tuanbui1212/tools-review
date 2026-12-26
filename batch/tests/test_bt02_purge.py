@@ -82,8 +82,9 @@ def test_every_foreign_key_is_handled(env) -> None:
         for fk in insp.get_foreign_keys(table):
             children.setdefault(fk["referred_table"], set()).add(table)
     assert children["projects"] == {*PROJECT_TABLES, "chapters"}
-    assert children["chapters"] == set(CHAPTER_TABLES)
-    handled = {*PROJECT_TABLES, *CHAPTER_TABLES, "chapters", "pipeline_task_events"}
+    # chapters trỏ tới chính nó (tư liệu con -> cha): _expired xếp con xoá trước cha
+    assert children["chapters"] == {*CHAPTER_TABLES, "chapters"}
+    handled = {*PROJECT_TABLES, *CHAPTER_TABLES, "chapters", "pipeline_task_events", "upload_files"}
     for parent in handled:
         assert children.get(parent, set()) <= handled, parent
 
@@ -302,3 +303,82 @@ def test_cutoff_does_not_depend_on_session_time_zone(env) -> None:
         assert runner.run_manual("BT-02") == 0
         assert _project_row(env, pid).purge_started_at is None
     env.engine.dispose()  # bỏ kết nối đã đổi múi giờ
+
+
+# --------------------------------------------------------------------------- tư liệu con (D088)
+
+
+def _child(env, project_id: int, parent: dict, number: int) -> dict:
+    """Biến 1 chapter mẫu thành tư liệu con của `parent`: trang trỏ chung file với trang cha."""
+    child = env.chapter(project_id, 90 + number)
+    env.run(
+        "UPDATE chapters SET parent_id = :p, display_id = :d WHERE id = :c",
+        p=parent["id"],
+        d=f"1-C{number:03d}",
+        c=child["id"],
+    )
+    env.run(
+        "UPDATE chapter_pages SET file_path = :f, source_page_id ="
+        " (SELECT id FROM chapter_pages WHERE chapter_id = :p) WHERE chapter_id = :c",
+        f=parent["page"],
+        p=parent["id"],
+        c=child["id"],
+    )
+    return child
+
+
+def test_purging_a_child_keeps_parent_images(env) -> None:
+    pid = env.project()
+    parent = env.chapter(pid)
+    child = _child(env, pid, parent, 1)
+    env.soft_delete("chapters", child["id"], 8)
+    env.storage.trash(child["folder"], "x")
+    _run(env)
+    assert env.rows("SELECT id FROM chapters") == [(parent["id"],)]
+    assert env.storage.read(parent["page"]) == b"page-bytes"
+    assert child["panel"] not in env.storage.files
+    message = env.scalar("SELECT message FROM audit_logs WHERE action = 'batch.chapter_purged'")
+    assert "tư liệu con 1-C001 của dự án" in message
+
+
+def test_purging_a_parent_takes_children_first(env) -> None:
+    pid = env.project()
+    parent = env.chapter(pid)
+    children = [_child(env, pid, parent, n) for n in (1, 2)]
+    for item in (parent, *children):
+        env.soft_delete("chapters", item["id"], 8)
+    _run(env)
+    assert env.count("chapters") == 0 and env.count("chapter_pages") == 0
+    assert env.storage.files == {}
+
+
+def test_parent_waits_when_a_child_cannot_be_purged(env, monkeypatch) -> None:
+    pid = env.project()
+    parent = env.chapter(pid)
+    child = _child(env, pid, parent, 1)
+    for item in (parent, child):
+        env.soft_delete("chapters", item["id"], 8)
+    real = env.storage.purge
+
+    def purge(ref):
+        if ref == child["folder"]:
+            raise RuntimeError("Drive lỗi")
+        return real(ref)
+
+    monkeypatch.setattr(env.storage, "purge", purge)
+    _run(env)
+    assert env.count("chapters") == 2
+    assert env.storage.read(parent["page"]) == b"page-bytes"  # chưa đụng tới ảnh của cha
+    monkeypatch.undo()
+    _run(env)
+    assert env.count("chapters") == 0
+
+
+def test_expired_project_with_children(env) -> None:
+    pid = env.project()
+    _child(env, pid, env.chapter(pid), 1)
+    env.soft_delete("projects", pid, 8)
+    _run(env)
+    assert env.count("chapters") == 0
+    detail = env.scalar("SELECT detail FROM audit_logs WHERE action = 'batch.project_purged'")
+    assert (detail["chapters"], detail["pages"], detail["panels"]) == (1, 1, 2)

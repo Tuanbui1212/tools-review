@@ -70,7 +70,7 @@ class PanelDialogueService:
         return ProjectAccess(self.db).chapter_for_view(actor, chapter_id)
 
     def _ensure_chapter_edit_access(self, actor: User, chapter_id: int) -> tuple[Chapter, Project]:
-        return ProjectAccess(self.db).chapter_for_edit(actor, chapter_id)
+        return ProjectAccess(self.db).studio_for_edit(actor, chapter_id)
 
     def trigger_extract_dialogues(
         self,

@@ -15,6 +15,8 @@ TABLE_NAMES = (
     "project_invitations",
     "batch_runs",
     "storage_daily_stats",
+    "upload_sessions",
+    "upload_files",
 )
 
 _cache: dict[str, dict[str, Table]] = {}

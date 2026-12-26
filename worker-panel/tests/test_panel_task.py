@@ -125,9 +125,10 @@ def test_each_page_result_is_sent_live(run_task, monkeypatch):
     run_task(data, threads=2)
 
     live = [p[4]["result"] for p in data.progress if p[2] == "processing" and p[4].get("result")]
-    assert len(live) == 4  # mỗi trang xong gửi 1 lần
+    assert len(live) == 5  # lúc bắt đầu + mỗi trang xong gửi 1 lần
+    assert all(r["parallel"] == min(panel_tasks.get_settings().panel_page_threads, 4) for r in live)
     assert all(r["live"] and r["run_page_ids"] == [1, 2, 3, 4] for r in live)
-    assert [len(r["pages"]) for r in live] == [1, 2, 3, 4]  # tích luỹ dần
+    assert [len(r["pages"]) for r in live] == [0, 1, 2, 3, 4]  # tích luỹ dần
     by_page = {p["page_id"]: p for p in live[-1]["pages"]}
     assert by_page[2]["status"] == "error" and "drive lỗi trang 2" in by_page[2]["error"]
     assert by_page[3] == {

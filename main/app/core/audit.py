@@ -55,12 +55,15 @@ class RouteAction:
     target_param: str | None = None  # tham số trên đường dẫn chứa id đối tượng
     also: tuple[str, ...] = ()  # hành động khác mà service có thể chọn thay
     only_if_noted: bool = False  # chỉ ghi khi service chọn hành động bằng audit_note(action=...)
+    only_failures: bool = False  # bước giữa chừng: thành công thì không ghi, lỗi mới ghi
     log_401: bool = False  # 401 thường là token hết hạn, Web tự làm mới rồi gửi lại: không ghi
 
 
 _V1 = "/api/v1"
 _CHAPTER = f"{_V1}/chapters/{{chapter_id}}"
+_MATERIAL = f"{_V1}/materials/{{chapter_id}}"
 _PROJECT = f"{_V1}/projects/{{project_id}}"
+_UPLOAD = f"{_V1}/uploads/{{upload_id}}"
 _USER = f"{_V1}/users/{{user_id}}"
 _DRIVE_CALLBACK = RouteAction(
     "storage.connect", "Liên kết Google Drive", "storage", only_if_noted=True, log_401=True
@@ -134,11 +137,53 @@ ROUTE_ACTIONS: dict[tuple[str, str], RouteAction] = {
     ("DELETE", _CHAPTER): RouteAction(
         "chapter.delete", "Xoá {target}{of_project}", "chapter", "chapter_id"
     ),
+    # --- tư liệu con (D088)
+    ("POST", f"{_CHAPTER}/materials"): RouteAction(
+        "material.create", "Tạo tư liệu con từ {target}{of_project}", "chapter", "chapter_id"
+    ),
+    ("POST", f"{_MATERIAL}/duplicate"): RouteAction(
+        "material.create", "Tạo tư liệu con từ {target}{of_project}", "chapter", "chapter_id"
+    ),
+    ("PUT", f"{_MATERIAL}/pages"): RouteAction(
+        "material.save_pages", "Lưu lựa chọn ảnh của {target}{of_project}", "chapter", "chapter_id"
+    ),
+    ("POST", f"{_MATERIAL}/confirm"): RouteAction(
+        "material.confirm", "Chốt {target}{of_project}", "chapter", "chapter_id"
+    ),
     ("POST", f"{_CHAPTER}/upload-images"): RouteAction(
         "chapter.upload_images", "Tải ảnh lên {target}{of_project}", "chapter", "chapter_id"
     ),
     ("POST", f"{_CHAPTER}/upload-zip"): RouteAction(
         "chapter.upload_zip", "Tải file ZIP lên {target}{of_project}", "chapter", "chapter_id"
+    ),
+    # --- tải ảnh theo phiên (D089): 1 dòng lúc hoàn tất hoặc huỷ
+    ("POST", f"{_PROJECT}/chapter-uploads"): RouteAction(
+        "chapter.create", "Tạo {target}{of_project}", "chapter"
+    ),
+    ("POST", f"{_CHAPTER}/uploads"): RouteAction(
+        "chapter.upload_images",
+        "Tải ảnh lên {target}{of_project}",
+        "chapter",
+        "chapter_id",
+        only_failures=True,
+    ),
+    ("POST", f"{_UPLOAD}/files"): RouteAction(
+        "chapter.upload_images",
+        "Tải ảnh lên {target}{of_project}",
+        "chapter",
+        only_failures=True,
+    ),
+    ("POST", f"{_UPLOAD}/ping"): RouteAction(
+        "chapter.upload_images", "Tải ảnh lên {target}{of_project}", "chapter", only_if_noted=True
+    ),
+    ("POST", f"{_UPLOAD}/finish"): RouteAction(
+        "chapter.upload_images", "Tải ảnh lên {target}{of_project}", "chapter"
+    ),
+    ("POST", f"{_UPLOAD}/cancel"): RouteAction(
+        "chapter.upload_cancel",
+        "Huỷ tải ảnh lên {target}{of_project}",
+        "chapter",
+        only_if_noted=True,
     ),
     ("PUT", f"{_CHAPTER}/pages/reorder"): RouteAction(
         "chapter.reorder_pages",
@@ -227,6 +272,7 @@ class AuditContext:
     project_name: str | None = None
     chapter_id: int | None = None
     chapter_number: int | None = None
+    chapter_label: str | None = None
     detail: dict[str, Any] = field(default_factory=dict)
     error_code: str | None = None
     error_message: str | None = None
@@ -294,6 +340,7 @@ def audit_note(
         given |= {"project_id": project.id, "project_name": project.name}
     if chapter is not None:
         given |= {"chapter_id": chapter.id, "chapter_number": chapter.chapter_number}
+        given["chapter_label"] = chapter.label
     for name, value in given.items():
         if value is not None:
             setattr(ctx, name, value)
@@ -339,8 +386,8 @@ _SECRETS = re.compile(r"(?<=\?)\S+|\beyJ[\w-]+\.[\w-]+\.[\w-]+|(?i:bearer\s+)\S+
 
 def _render(spec: RouteAction, ctx: AuditContext, path_params: dict[str, Any]) -> str:
     chapter_path_id = path_params.get("chapter_id")
-    if ctx.chapter_number is not None:
-        chapter = f"chapter {ctx.chapter_number}"
+    if ctx.chapter_label is not None:
+        chapter = ctx.chapter_label
     else:
         chapter = f"chapter #{chapter_path_id}" if chapter_path_id else "chapter"
 
@@ -380,8 +427,8 @@ def _build_row(
         ctx.target_name = ctx.project_name or ctx.target_name
     elif spec.target_type == "chapter":
         ctx.target_id = ctx.chapter_id or ctx.target_id
-        if ctx.chapter_number is not None:
-            ctx.target_name = f"Chapter {ctx.chapter_number}"
+        if ctx.chapter_label is not None:
+            ctx.target_name = ctx.chapter_label[0].upper() + ctx.chapter_label[1:]
     elif spec.target_type == "storage":
         ctx.target_name = ctx.target_name or "Google Drive"
 
@@ -522,6 +569,7 @@ class AuditMiddleware:
                 spec is None
                 or (status == 401 and not spec.log_401)
                 or (spec.only_if_noted and ctx.action is None)
+                or (spec.only_failures and status < 400)
             ):
                 return
             action = ctx.action or spec.action

@@ -64,7 +64,9 @@ class FileStorage(Protocol):
     available: bool
 
     def owns(self, ref: str | None) -> bool: ...
-    def chapter_folder(self, project_id: int, chapter_number: int, current: str | None) -> str: ...
+    def chapter_folder(
+        self, project_id: int, chapter_number: int | str, current: str | None
+    ) -> str: ...
     def panels_folder(self, chapter_folder: str) -> str: ...
     def rename_folder(self, folder_ref: str, new_name: str) -> None: ...
     def save(self, content: bytes, filename: str, mime_type: str, folder_ref: str) -> str: ...
@@ -77,6 +79,11 @@ class FileStorage(Protocol):
     def project_folder(self, project_id: int) -> str | None: ...
     def list_project_folders(self) -> list[tuple[int, StoredItem]]: ...
     def quota(self) -> tuple[int | None, int | None]: ...
+
+
+def folder_key(parent_id: int | None, chapter_number: int, display_id: str) -> str:
+    """Phần sau "Chapter_" của tên thư mục: số chapter, hoặc mã hiển thị với tư liệu con (D088)."""
+    return str(chapter_number) if parent_id is None else display_id
 
 
 def sniff_mime(content: bytes) -> str:
@@ -287,7 +294,9 @@ class GoogleDriveStorage(_PrefixedStorage):
 
     # ------------------------------------------------------------ thư mục
 
-    def chapter_folder(self, project_id: int, chapter_number: int, current: str | None) -> str:
+    def chapter_folder(
+        self, project_id: int, chapter_number: int | str, current: str | None
+    ) -> str:
         if self.owns(current):
             return current  # type: ignore[return-value]
         client = self._client()
@@ -542,7 +551,9 @@ class MemoryStorage(_PrefixedStorage):
             return sum(len(c) for c in self.files.values()), None
 
     # ---- FileStorage
-    def chapter_folder(self, project_id: int, chapter_number: int, current: str | None) -> str:
+    def chapter_folder(
+        self, project_id: int, chapter_number: int | str, current: str | None
+    ) -> str:
         if self.owns(current) and current in self.nodes:
             return current  # type: ignore[return-value]
         with self._lock:
@@ -645,7 +656,9 @@ class UnconfiguredStorage(_PrefixedStorage):
             f"Chưa cấu hình Google Drive nên không lưu / đọc được file ảnh ({self.reason})",
         )
 
-    def chapter_folder(self, project_id: int, chapter_number: int, current: str | None) -> str:
+    def chapter_folder(
+        self, project_id: int, chapter_number: int | str, current: str | None
+    ) -> str:
         self._fail()
 
     def panels_folder(self, chapter_folder: str) -> str:
