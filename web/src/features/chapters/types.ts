@@ -103,11 +103,36 @@ export interface PipelineTask {
   chapter_id: number | null;
   task_type: string;
   queue_name: string;
-  status: "pending" | "processing" | "completed" | "error";
+  status: "pending" | "processing" | "completed" | "error" | "cancelled";
   progress: number;
   stage_message?: string | null;
   result?: any;
   error_message?: string | null;
+  /** Task gốc, khi task này do BT-04 tự chạy lại. */
+  retry_of?: number | null;
+  finished_at?: string | null;
+  updated_at?: string;
+}
+
+/** Kết quả 1 trang gửi kèm tiến độ khi đang cắt cả chapter (bản xem trước, chưa lưu DB). */
+export interface LivePageResult {
+  page_id: number;
+  page_number: number;
+  status: "ok" | "error";
+  panel_count?: number;
+  /** [x, y, w, h] theo pixel ảnh trang */
+  boxes?: [number, number, number, number][];
+  error?: string;
+}
+
+/** Kết quả OCR 1 khung gửi kèm tiến độ khi đang đọc cả chapter (bản xem trước, chưa lưu DB). */
+export interface LivePanelResult {
+  panel_id: number;
+  page_id: number;
+  status: "ok" | "error";
+  dialogue_count?: number;
+  dialogues?: PanelDialogueItem[];
+  error?: string;
 }
 
 export type DialogueKind = "speech" | "thought" | "narration" | "sfx";

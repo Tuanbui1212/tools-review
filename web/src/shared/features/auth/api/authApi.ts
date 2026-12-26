@@ -6,8 +6,10 @@ export const authApi = {
     http.post<TokenPair>("/v1/auth/login", { identifier, password, client }, { auth: false }),
   refresh: (refreshToken: string) =>
     http.post<TokenPair>("/v1/auth/refresh", { refresh_token: refreshToken }, { auth: false }),
-  logout: (refreshToken: string) =>
-    http.post<void>("/v1/auth/logout", { refresh_token: refreshToken }),
+  /** Đọc refresh token ngay lúc gửi: access token hết hạn thì nó vừa được đổi, gửi token cũ
+   * Main sẽ bỏ qua và phiên trên máy chủ vẫn còn. */
+  logout: (getRefreshToken: () => string | null) =>
+    http.post<void>("/v1/auth/logout", () => ({ refresh_token: getRefreshToken() ?? "" })),
   me: () => http.get<User>("/v1/auth/me"),
   changePassword: (currentPassword: string, newPassword: string, client: Client) =>
     http.post<TokenPair>("/v1/auth/change-password", {

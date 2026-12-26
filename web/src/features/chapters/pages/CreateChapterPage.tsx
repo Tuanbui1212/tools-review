@@ -1,4 +1,11 @@
-import { errorMessage, UploadCloudIcon } from "@crt/shared";
+import {
+  ApiError,
+  errorMessage,
+  LoadError,
+  shouldShowLoadError,
+  UploadCloudIcon,
+} from "@crt/shared";
+import { useQueryClient } from "@tanstack/react-query";
 import {
   closestCenter,
   DndContext,
@@ -28,7 +35,7 @@ import {
   Upload,
 } from "antd";
 import type { UploadFile } from "antd/es/upload/interface";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 
 import { useProject } from "../../projects/hooks/useProjects";
@@ -37,10 +44,10 @@ import {
   type PreviewImageItem,
 } from "../components/SortablePreviewImageCard";
 import {
-  useChapters,
   useCreateChapter,
+  useNextChapterNumber,
 } from "../hooks/useChapters";
-import { chapterApi } from "../api/chapterApi";
+import { chapterApi, uploadProgressText } from "../api/chapterApi";
 
 const { Dragger } = Upload;
 
@@ -50,7 +57,8 @@ export function CreateChapterPage() {
   const projectId = Number(pIdStr);
 
   const projectQuery = useProject(projectId);
-  const chaptersQuery = useChapters(projectId);
+  const nextNumberQuery = useNextChapterNumber(projectId);
+  const queryClient = useQueryClient();
 
   const [chapterNumber, setChapterNumber] = useState<number | null>(null);
   const [title, setTitle] = useState("");
@@ -77,19 +85,23 @@ export function CreateChapterPage() {
 
   const createChapterMutation = useCreateChapter(projectId);
 
-  // Tính số chapter tiếp theo tự động tăng
-  const nextChapterNumber = useMemo(() => {
-    const list = chaptersQuery.data?.items ?? [];
-    if (!list.length) return 1;
-    const maxNum = Math.max(...list.map((c) => c.chapter_number));
-    return maxNum + 1;
-  }, [chaptersQuery.data]);
-
+  // Điền sẵn số chapter tiếp theo 1 lần, khi đã có danh sách từ Main (chưa tải xong mà điền thì
+  // luôn ra số 1 và bị báo trùng)
+  const nextChapterNumber = nextNumberQuery.data;
+  const numberFilledRef = useRef(false);
   useEffect(() => {
-    if (chapterNumber === null && nextChapterNumber > 0) {
-      setChapterNumber(nextChapterNumber);
-    }
-  }, [nextChapterNumber, chapterNumber]);
+    if (numberFilledRef.current || nextChapterNumber === undefined) return;
+    numberFilledRef.current = true;
+    setChapterNumber((prev) => prev ?? nextChapterNumber);
+  }, [nextChapterNumber]);
+
+  // Rời trang: trả lại bộ nhớ của các ảnh xem trước
+  const imagesRef = useRef(images);
+  imagesRef.current = images;
+  useEffect(
+    () => () => imagesRef.current.forEach((img) => URL.revokeObjectURL(img.previewUrl)),
+    [],
+  );
 
   // Cấu hình cảm biến DND
   const sensors = useSensors(
@@ -203,7 +215,8 @@ export function CreateChapterPage() {
         return;
       }
 
-      // 2. Upload các file ảnh theo đúng thứ tự đã kéo thả sắp xếp (Đo tiến trình thật 100%)
+      // 2. Upload theo ĐÚNG thứ tự người dùng đã kéo thả, chia nhiều lượt nhỏ: tiến độ
+      //    "Đã lưu X/N trang" tính cả chặng Main lưu lên Google Drive (không đứng ở 99%).
       const orderedFiles = images.map((img) => img.file);
       const totalBytes = orderedFiles.reduce((acc, f) => acc + f.size, 0);
       const totalMbStr = (totalBytes / (1024 * 1024)).toFixed(1);
@@ -211,30 +224,38 @@ export function CreateChapterPage() {
       setSaveStatusText(`Bắt đầu tải lên ${orderedFiles.length} trang ảnh (${totalMbStr} MB)...`);
 
       try {
-        await chapterApi.uploadImagesWithProgress(
-          newChap.id,
-          orderedFiles,
-          (loaded, total, percent) => {
-            const loadedMb = (loaded / (1024 * 1024)).toFixed(1);
-            const totalMb = (total / (1024 * 1024)).toFixed(1);
-            setSaveProgress(percent);
-
-            if (percent < 99) {
-              setSaveStatusText(`Đang tải ảnh lên máy chủ: ${loadedMb} MB / ${totalMb} MB (${percent}%)`);
-            } else {
-              setSaveStatusText("Dữ liệu đã gửi xong! Đang lưu trữ và đồng bộ lên Google Drive 5TB...");
-            }
+        await chapterApi.uploadImagesInBatches(newChap.id, orderedFiles, {
+          order: "as_given",
+          signal: abortController.signal,
+          onProgress: (p) => {
+            setSaveProgress(p.percent);
+            setSaveStatusText(uploadProgressText(p));
           },
-          abortController.signal
-        );
+        });
       } catch (uploadErr) {
         // Rollback an toàn: nếu người dùng hủy hoặc upload lỗi, xóa chapter rỗng vừa tạo để không kẹt số thứ tự
         if (createdChapterId) {
           try {
             await chapterApi.delete(createdChapterId);
           } catch {
-            // ignore rollback error
+            // Mất mạng nên cũng không xoá được: nói đúng sự thật, tránh lưu lại rồi bị báo trùng số
+            throw new ApiError(
+              0,
+              "rollback_failed",
+              `Tải ảnh lỗi và chưa xoá được Chapter ${chapterNumber} vừa tạo. Mở danh sách tập truyện để tải tiếp ảnh hoặc xoá chapter này. (${errorMessage(uploadErr)})`,
+            );
+          } finally {
+            void queryClient.invalidateQueries({ queryKey: ["projects", projectId, "chapters"] });
           }
+        }
+        if (uploadErr instanceof ApiError && uploadErr.code === "upload_partial") {
+          // Lỗi giữa chừng: chapter vừa tạo đã bị huỷ (kể cả các trang đã lưu) -> nói rõ
+          throw new ApiError(
+            uploadErr.status,
+            uploadErr.code,
+            `Chưa tạo được chapter, hãy lưu lại. ${uploadErr.message}`,
+            uploadErr.details,
+          );
         }
         throw uploadErr;
       }
@@ -242,9 +263,6 @@ export function CreateChapterPage() {
       setSaveProgress(100);
       setSaveStatusText("Hoàn thành! Đang chuyển hướng...");
       message.success(`Đã tạo Chapter ${chapterNumber} và lưu trữ ${orderedFiles.length} trang thành công lên Google Drive!`);
-
-      // Dọn dẹp object URLs
-      images.forEach((img) => URL.revokeObjectURL(img.previewUrl));
 
       // Chuyển về màn hình danh sách chapter của dự án
       navigate(`/projects/${projectId}`);
@@ -270,20 +288,15 @@ export function CreateChapterPage() {
     );
   }
 
-  if (projectQuery.isError || !projectQuery.data) {
+  if (shouldShowLoadError(projectQuery.error, Boolean(projectQuery.data))) {
     return (
-      <div style={{ padding: 24 }}>
-        <Alert
-          type="error"
-          message="Không tìm thấy dự án"
-          description="Dự án không tồn tại hoặc bạn không có quyền truy cập."
-          action={
-            <Button type="primary" onClick={() => navigate("/projects")}>
-              Quay lại danh sách dự án
-            </Button>
-          }
-        />
-      </div>
+      <LoadError
+        error={projectQuery.error}
+        notFoundTitle="Không mở được dự án"
+        backLabel="Quay lại danh sách dự án"
+        onBack={() => navigate("/projects")}
+        onRetry={() => void projectQuery.refetch()}
+      />
     );
   }
 

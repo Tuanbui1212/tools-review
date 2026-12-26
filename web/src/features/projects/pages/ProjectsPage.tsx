@@ -1,5 +1,4 @@
 import {
-  FolderIcon,
   MailIcon,
   PageHeader,
   PlusIcon,
@@ -9,6 +8,7 @@ import {
   useDebounce,
 } from "@crt/shared";
 import {
+  Alert,
   App,
   Badge,
   Button,
@@ -80,7 +80,8 @@ export function ProjectsPage() {
 
   // Tự động lùi trang nếu số trang tối đa giảm xuống (ví dụ xoá hết dự án ở trang 3 thì lùi về trang 2)
   useEffect(() => {
-    const total = list.data?.total ?? 0;
+    if (!list.data) return; // đang tải / lỗi: giữ nguyên trang đang xem
+    const total = list.data.total;
     if (total > 0) {
       const maxPage = Math.max(1, Math.ceil(total / PAGE_SIZE));
       if (page > maxPage) {
@@ -89,7 +90,7 @@ export function ProjectsPage() {
     } else if (page > 1) {
       setPage(1);
     }
-  }, [list.data?.total, page]);
+  }, [list.data, page]);
 
   const invitationsQuery = useMyInvitations();
   const deleteProject = useDeleteProject();
@@ -100,7 +101,7 @@ export function ProjectsPage() {
   const handleDelete = async (project: Project) => {
     try {
       await deleteProject.mutateAsync(project.id);
-      message.success(`Đã lưu trữ dự án "${project.name}"`);
+      message.success(`Đã xoá dự án "${project.name}"`);
     } catch (err) {
       message.error(errorMessage(err));
     }
@@ -124,7 +125,6 @@ export function ProjectsPage() {
   return (
     <>
       <PageHeader
-        icon={<FolderIcon size={24} />}
         title="Quản lý dự án"
         subtitle={
           actor.system_role === "admin"
@@ -201,7 +201,7 @@ export function ProjectsPage() {
           }}
           style={{ marginLeft: 8 }}
         >
-          Hiện cả dự án đã lưu trữ
+          Hiện cả dự án đã xoá
         </Checkbox>
       </div>
 
@@ -216,6 +216,15 @@ export function ProjectsPage() {
         }}
         bodyStyle={{ padding: 0 }}
       >
+        {list.isError && (
+          <Alert
+            type="error"
+            showIcon
+            message={errorMessage(list.error)}
+            action={<Button onClick={() => void list.refetch()}>Thử lại</Button>}
+            style={{ margin: 16 }}
+          />
+        )}
         <Table<Project>
           rowKey="id"
           loading={list.isLoading}
@@ -225,6 +234,8 @@ export function ProjectsPage() {
               ? {
                   current: page,
                   pageSize: PAGE_SIZE,
+                  // Main phân trang: thiếu total thì antd chỉ thấy 1 trang và ẩn luôn nút chuyển trang
+                  total: list.data?.total ?? 0,
                   onChange: (p) => setPage(p),
                   showTotal: (total) => `Tổng ${total} dự án`,
                   hideOnSinglePage: true,
@@ -276,7 +287,7 @@ export function ProjectsPage() {
                     )}
                     {isArchived && (
                       <Tag color="error" style={{ margin: 0, fontSize: 11 }}>
-                        Đã lưu trữ
+                        Đã xoá
                       </Tag>
                     )}
                   </div>
@@ -343,7 +354,7 @@ export function ProjectsPage() {
             {
               title: "Thao tác",
               key: "actions",
-              width: 220,
+              width: 170,
               align: "right",
               render: (_, record: Project) => {
                 const canManage =
@@ -351,13 +362,6 @@ export function ProjectsPage() {
                 const isArchived = Boolean(record.deleted_at);
                 return (
                   <Space size={8}>
-                    <Button
-                      type="primary"
-                      size="small"
-                      onClick={() => navigate(`/projects/${record.id}`)}
-                    >
-                      Vào dự án
-                    </Button>
                     {canManage && !isArchived && (
                       <Button
                         size="small"
@@ -378,15 +382,15 @@ export function ProjectsPage() {
                     )}
                     {canManage && !isArchived && (
                       <Popconfirm
-                        title="Lưu trữ dự án này?"
-                        description={`Bạn có chắc muốn lưu trữ dự án "${record.name}"?`}
-                        okText="Lưu trữ"
+                        title="Xoá dự án này?"
+                        description={`Bạn có chắc muốn xoá dự án "${record.name}"?`}
+                        okText="Xoá"
                         cancelText="Huỷ"
                         okButtonProps={{ danger: true }}
                         onConfirm={() => handleDelete(record)}
                       >
                         <Button size="small" danger>
-                          Lưu trữ
+                          Xoá
                         </Button>
                       </Popconfirm>
                     )}
@@ -399,13 +403,15 @@ export function ProjectsPage() {
             emptyText: (
               <Empty
                 description={
-                  debouncedQuery || comicType
+                  list.isError
+                    ? "Không tải được danh sách dự án."
+                    : debouncedQuery || comicType
                     ? "Không tìm thấy dự án nào phù hợp với bộ lọc."
                     : "Chưa có dự án nào."
                 }
                 style={{ padding: "48px 0" }}
               >
-                {!debouncedQuery && !comicType && (
+                {!list.isError && !debouncedQuery && !comicType && (
                   <Button
                     type="primary"
                     icon={<PlusIcon size={16} />}

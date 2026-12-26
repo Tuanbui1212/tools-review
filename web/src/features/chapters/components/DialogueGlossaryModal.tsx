@@ -5,6 +5,7 @@ import {
   PlusOutlined,
 } from "@ant-design/icons";
 import {
+  Alert,
   Button,
   Form,
   Input,
@@ -49,7 +50,7 @@ export const DialogueGlossaryModal: React.FC<Props> = ({
   canEdit,
 }) => {
   const [form] = Form.useForm();
-  const { data: glossaries = [], isLoading } = useProjectGlossaries(projectId);
+  const { data: glossaries = [], isLoading, isError, error, refetch } = useProjectGlossaries(projectId);
   const createMutation = useCreateGlossary(projectId);
   const deleteMutation = useDeleteGlossary(projectId);
 
@@ -189,6 +190,15 @@ export const DialogueGlossaryModal: React.FC<Props> = ({
         </Form>
       )}
 
+      {isError && (
+        <Alert
+          type="error"
+          showIcon
+          message={errorMessage(error)}
+          action={<Button onClick={() => void refetch()}>Thử lại</Button>}
+          style={{ marginBottom: 16 }}
+        />
+      )}
       <Table
         dataSource={glossaries}
         columns={columns}

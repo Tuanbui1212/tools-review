@@ -70,6 +70,7 @@ const SESSION_ENDED_CODES = new Set(["session_replaced", "user_locked"]);
 export type QueryValue = string | number | boolean | null | undefined;
 
 export interface RequestOptions {
+  /** Truyền hàm nếu nội dung phải tính lại khi gửi lần 2 sau khi làm mới token (đăng xuất). */
   body?: unknown;
   query?: Record<string, QueryValue>;
   /** false: không gắn token, không tự làm mới (login, refresh, health). */
@@ -90,6 +91,14 @@ function buildUrl(path: string, query?: Record<string, QueryValue>): string {
   return `/api${path}${search ? `?${search}` : ""}`;
 }
 
+/** Lỗi không kèm nội dung của Main (proxy trả lời thay, Main đang tắt...). */
+function defaultMessage(status: number): string {
+  if (status === 413) return "Dữ liệu gửi lên quá lớn.";
+  if (status === 429) return "Thao tác quá nhanh, vui lòng thử lại sau ít phút.";
+  if (status >= 500) return `Máy chủ đang gặp sự cố (${status}), vui lòng thử lại sau.`;
+  return `Lỗi ${status}`;
+}
+
 async function toApiError(response: Response): Promise<ApiError> {
   let body: { error?: { code?: string; message?: string; details?: Record<string, unknown> } } = {};
   try {
@@ -100,15 +109,16 @@ async function toApiError(response: Response): Promise<ApiError> {
   return new ApiError(
     response.status,
     body.error?.code ?? "http_error",
-    body.error?.message ?? `Lỗi ${response.status}`,
+    body.error?.message ?? defaultMessage(response.status),
     body.error?.details ?? {},
   );
 }
 
 async function send(method: string, path: string, options: RequestOptions): Promise<Response> {
   const headers: Record<string, string> = { Accept: "application/json" };
-  const isFormData = typeof FormData !== "undefined" && options.body instanceof FormData;
-  if (options.body !== undefined && !isFormData) headers["Content-Type"] = "application/json";
+  const body: unknown = typeof options.body === "function" ? options.body() : options.body;
+  const isFormData = typeof FormData !== "undefined" && body instanceof FormData;
+  if (body !== undefined && !isFormData) headers["Content-Type"] = "application/json";
   const token = options.auth === false ? null : authHandler?.getAccessToken();
   if (token) headers.Authorization = `Bearer ${token}`;
 
@@ -130,11 +140,11 @@ async function send(method: string, path: string, options: RequestOptions): Prom
       headers,
       signal: controller.signal,
       body:
-        options.body === undefined
+        body === undefined
           ? undefined
           : isFormData
-            ? (options.body as BodyInit)
-            : JSON.stringify(options.body),
+            ? (body as BodyInit)
+            : JSON.stringify(body),
     });
   } catch (error) {
     if (timedOut) throw new NetworkError("timeout", TIMEOUT_MESSAGE);
@@ -148,6 +158,25 @@ async function send(method: string, path: string, options: RequestOptions): Prom
 
 let refreshPromise: Promise<boolean> | null = null;
 
+/**
+ * Xử lý 401: trả true nếu đã có access token mới (gửi lại request được), false nếu phiên đã kết
+ * thúc. Dùng chung cho `http` và upload bằng XMLHttpRequest.
+ */
+export async function recoverFromUnauthorized(error: ApiError): Promise<boolean> {
+  if (!authHandler) return false;
+  if (SESSION_ENDED_CODES.has(error.code)) {
+    authHandler.onSessionEnded(error.code);
+    return false;
+  }
+  // Access token hết hạn: gộp tất cả request đồng thời vào 1 lần làm mới token duy nhất
+  if (!refreshPromise) {
+    refreshPromise = authHandler.refresh().finally(() => {
+      refreshPromise = null;
+    });
+  }
+  return refreshPromise;
+}
+
 export async function apiRequest<T>(
   method: string,
   path: string,
@@ -157,23 +186,16 @@ export async function apiRequest<T>(
 
   if (response.status === 401 && options.auth !== false && authHandler) {
     const error = await toApiError(response);
-    if (SESSION_ENDED_CODES.has(error.code)) {
-      authHandler.onSessionEnded(error.code);
-      throw error;
-    }
-    // Access token hết hạn: gộp tất cả request đồng thời vào 1 lần làm mới token duy nhất
-    if (!refreshPromise) {
-      refreshPromise = authHandler.refresh().finally(() => {
-        refreshPromise = null;
-      });
-    }
-    const success = await refreshPromise;
-    if (!success) throw error;
+    if (!(await recoverFromUnauthorized(error))) throw error;
     response = await send(method, path, options);
   }
 
   if (!response.ok) {
     const error = await toApiError(response);
+    // Phiên bị đá đúng lúc đang gửi lại
+    if (error.status === 401 && options.auth !== false && SESSION_ENDED_CODES.has(error.code)) {
+      authHandler?.onSessionEnded(error.code);
+    }
     if (method !== "GET" && STALE_STATE_STATUSES.has(error.status)) staleStateListener?.(error);
     throw error;
   }

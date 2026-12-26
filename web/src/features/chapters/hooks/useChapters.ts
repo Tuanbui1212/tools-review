@@ -1,6 +1,6 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
-import { chapterApi } from "../api/chapterApi";
+import { chapterApi, type UploadBatchProgress } from "../api/chapterApi";
 import type { ChapterCreatePayload, ChapterUpdatePayload } from "../types";
 
 export const CHAPTER_QUERY_KEYS = {
@@ -17,6 +17,27 @@ export function useChapters(
     queryKey: CHAPTER_QUERY_KEYS.list(projectId, params),
     queryFn: () => chapterApi.list(projectId, params),
     enabled: Boolean(projectId),
+    placeholderData: keepPreviousData,
+  });
+}
+
+/** Số chapter kế tiếp. Danh sách xếp tăng dần và có phân trang nên phải xem trang cuối. */
+export function useNextChapterNumber(projectId: number) {
+  return useQuery({
+    queryKey: ["projects", projectId, "chapters", "next-number"],
+    queryFn: async () => {
+      const pageSize = 100;
+      const first = await chapterApi.list(projectId, { page: 1, page_size: pageSize });
+      const lastPage = Math.ceil(first.total / pageSize);
+      const last =
+        lastPage > 1
+          ? await chapterApi.list(projectId, { page: lastPage, page_size: pageSize })
+          : first;
+      return Math.max(0, ...last.items.map((c) => c.chapter_number)) + 1;
+    },
+    enabled: Boolean(projectId),
+    // Người khác có thể vừa tạo chapter: luôn hỏi lại khi mở trang
+    gcTime: 0,
   });
 }
 
@@ -77,8 +98,16 @@ export function useDeleteChapter(projectId: number) {
 export function useUploadImages(chapterId: number, projectId: number) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (files: File[]) => chapterApi.uploadImages(chapterId, files),
-    onSuccess: () => {
+    // Chia nhiều lượt nhỏ, sắp theo tên file, báo tiến độ thật "Đã lưu X/N trang"
+    mutationFn: ({
+      files,
+      onProgress,
+    }: {
+      files: File[];
+      onProgress?: (progress: UploadBatchProgress) => void;
+    }) => chapterApi.uploadImagesInBatches(chapterId, files, { order: "name", onProgress }),
+    // Cả khi lỗi giữa chừng: các lượt trước đã lưu -> tải lại danh sách trang
+    onSettled: () => {
       queryClient.invalidateQueries({ queryKey: CHAPTER_QUERY_KEYS.pages(chapterId) });
       queryClient.invalidateQueries({ queryKey: CHAPTER_QUERY_KEYS.detail(chapterId) });
       queryClient.invalidateQueries({ queryKey: ["projects", projectId, "chapters"] });
@@ -90,7 +119,8 @@ export function useUploadZip(chapterId: number, projectId: number) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (file: File) => chapterApi.uploadZip(chapterId, file),
-    onSuccess: () => {
+    // Cả khi mất mạng / quá giờ: Main có thể đã lưu xong
+    onSettled: () => {
       queryClient.invalidateQueries({ queryKey: CHAPTER_QUERY_KEYS.pages(chapterId) });
       queryClient.invalidateQueries({ queryKey: CHAPTER_QUERY_KEYS.detail(chapterId) });
       queryClient.invalidateQueries({ queryKey: ["projects", projectId, "chapters"] });

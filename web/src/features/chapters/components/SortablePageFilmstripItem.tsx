@@ -2,6 +2,7 @@ import {
   ArrowDownOutlined,
   ArrowUpOutlined,
   HolderOutlined,
+  LoadingOutlined,
 } from "@ant-design/icons";
 import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
@@ -9,7 +10,7 @@ import { Badge, Button, Image, Tag, Tooltip, Typography } from "antd";
 import React from "react";
 
 import { brokenImageSvg } from "../hooks/useMediaImage";
-import type { ChapterPage } from "../types";
+import type { ChapterPage, LivePageResult } from "../types";
 
 const { Text } = Typography;
 
@@ -24,6 +25,8 @@ interface SortablePageFilmstripItemProps {
   onSelect: () => void;
   onMoveUp: () => void;
   onMoveDown: () => void;
+  /** Đang cắt cả chapter: "waiting" = chưa xong, hoặc kết quả trang vừa cắt */
+  liveStatus?: LivePageResult | "waiting";
 }
 
 export const SortablePageFilmstripItem: React.FC<SortablePageFilmstripItemProps> = ({
@@ -36,6 +39,7 @@ export const SortablePageFilmstripItem: React.FC<SortablePageFilmstripItemProps>
   onSelect,
   onMoveUp,
   onMoveDown,
+  liveStatus,
 }) => {
   const {
     attributes,
@@ -111,7 +115,24 @@ export const SortablePageFilmstripItem: React.FC<SortablePageFilmstripItemProps>
           <Text type="secondary" style={{ fontSize: 11 }}>
             {page.width}x{page.height}
           </Text>
-          {page.panel_status === "error" && (
+          {liveStatus === "waiting" && (
+            <Tag icon={<LoadingOutlined />} color="processing" style={{ marginLeft: 6, fontSize: 10, lineHeight: "16px" }}>
+              Đang cắt
+            </Tag>
+          )}
+          {liveStatus && liveStatus !== "waiting" && liveStatus.status === "ok" && (
+            <Tag color="success" style={{ marginLeft: 6, fontSize: 10, lineHeight: "16px" }}>
+              Mới: {liveStatus.panel_count ?? 0} khung
+            </Tag>
+          )}
+          {liveStatus && liveStatus !== "waiting" && liveStatus.status === "error" && (
+            <Tooltip title={`Cắt khung lỗi sau 3 lần thử: ${liveStatus.error || "không rõ"}`}>
+              <Tag color="error" style={{ marginLeft: 6, fontSize: 10, lineHeight: "16px" }}>
+                Lỗi
+              </Tag>
+            </Tooltip>
+          )}
+          {!liveStatus && page.panel_status === "error" && (
             <Tooltip title={`Cắt khung lỗi sau 3 lần thử: ${page.panel_error || "không rõ"}`}>
               <Tag color="error" style={{ marginLeft: 6, fontSize: 10, lineHeight: "16px" }}>
                 Lỗi

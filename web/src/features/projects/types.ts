@@ -127,8 +127,9 @@ export interface UserCandidate {
   id: number;
   username: string;
   display_name: string | null;
-  email: string;
-  system_role: string;
+  /** Chỉ admin nhận được email và vai trò, người khác nhận null (D086) */
+  email: string | null;
+  system_role: string | null;
 }
 
 export interface UserCandidatePage {

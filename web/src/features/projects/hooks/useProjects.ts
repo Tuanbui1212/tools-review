@@ -29,6 +29,8 @@ export function useProject(id: number) {
   return useQuery({
     queryKey: [...PROJECTS_KEY, id],
     queryFn: () => projectsApi.get(id),
+    // Trang tạo mới không có id: không gọi /projects/0
+    enabled: id > 0,
     staleTime: 10_000,
   });
 }
@@ -88,17 +90,38 @@ export function useInviteMember(projectId: number) {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: [...PROJECTS_KEY, projectId, "members"] });
       queryClient.invalidateQueries({ queryKey: [...PROJECTS_KEY, projectId, "candidates"] });
+      queryClient.invalidateQueries({ queryKey: [...PROJECTS_KEY, projectId, "invitations"] });
+    },
+  });
+}
+
+export function usePendingInvitations(projectId: number, enabled: boolean) {
+  return useQuery({
+    queryKey: [...PROJECTS_KEY, projectId, "invitations"],
+    queryFn: () => projectsApi.listInvitations(projectId),
+    enabled,
+    staleTime: 10_000,
+  });
+}
+
+export function useRevokeInvitation(projectId: number) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (invitationId: number) => projectsApi.revokeInvitation(projectId, invitationId),
+    // Cả khi lỗi: người được mời có thể vừa nhận hoặc từ chối, danh sách và thành viên đã đổi
+    onSettled: () => {
+      queryClient.invalidateQueries({ queryKey: [...PROJECTS_KEY, projectId, "invitations"] });
+      queryClient.invalidateQueries({ queryKey: [...PROJECTS_KEY, projectId, "members"] });
     },
   });
 }
 
 export function useRemoveMember(projectId: number) {
-  const queryClient = useQueryClient();
+  // Cả danh sách / chi tiết dự án: số thành viên đổi theo
+  const onSuccess = useInvalidateProjects();
   return useMutation({
     mutationFn: (userId: number) => projectsApi.removeMember(projectId, userId),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: [...PROJECTS_KEY, projectId, "members"] });
-    },
+    onSuccess,
   });
 }
 

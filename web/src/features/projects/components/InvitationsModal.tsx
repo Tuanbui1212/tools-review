@@ -1,5 +1,5 @@
 import { MailIcon, errorMessage } from "@crt/shared";
-import { App, Button, Empty, List, Modal, Tag } from "antd";
+import { Alert, App, Button, Empty, List, Modal, Tag } from "antd";
 
 import { useMyInvitations, useRespondInvitation } from "../hooks/useProjects";
 import type { ProjectInvitation } from "../types";
@@ -47,7 +47,14 @@ export function InvitationsModal({ open, onClose }: InvitationsModalProps) {
       width={600}
     >
       <div style={{ minHeight: 200, maxHeight: 400, overflowY: "auto", padding: "8px 0" }}>
-        {invitations.length === 0 ? (
+        {invitationsQuery.isError ? (
+          <Alert
+            type="error"
+            showIcon
+            message={errorMessage(invitationsQuery.error)}
+            action={<Button onClick={() => void invitationsQuery.refetch()}>Thử lại</Button>}
+          />
+        ) : invitations.length === 0 && !invitationsQuery.isLoading ? (
           <Empty
             image={Empty.PRESENTED_IMAGE_SIMPLE}
             description="Bạn không có lời mời tham gia dự án nào đang chờ."

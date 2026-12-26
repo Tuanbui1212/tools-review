@@ -40,7 +40,11 @@ export function UserFormModal({ open, user, creatableRoles, onClose }: UserFormM
       if (editing) {
         await updateUser.mutateAsync({
           id: user.id,
-          input: { email: values.email.trim(), display_name: displayName },
+          input: {
+            email: values.email.trim(),
+            // Xoá trắng tên cũ phải gửi chuỗi rỗng; bỏ trường này đi thì Main giữ nguyên tên
+            display_name: displayName ?? (user.display_name ? "" : undefined),
+          },
         });
         message.success("Đã lưu thông tin user");
       } else {

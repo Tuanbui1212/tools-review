@@ -1,5 +1,5 @@
 import {
-  ArchiveIcon,
+  TrashIcon,
   EditIcon,
   UsersIcon,
 } from "@crt/shared";
@@ -52,8 +52,8 @@ export function ProjectCard({ project, canManage, onEdit, onDelete }: ProjectCar
     menuItems.push({
       key: "delete",
       danger: true,
-      label: "Lưu trữ dự án",
-      icon: <ArchiveIcon size={16} />,
+      label: "Xoá dự án",
+      icon: <TrashIcon size={16} />,
       onClick: (e) => {
         e.domEvent.stopPropagation();
         onDelete(project);
@@ -96,7 +96,7 @@ export function ProjectCard({ project, canManage, onEdit, onDelete }: ProjectCar
           <Tag color={COMIC_TYPE_COLORS[project.comic_type] ?? "default"}>
             {COMIC_TYPE_LABELS[project.comic_type] ?? project.comic_type}
           </Tag>
-          {isArchived && <Tag color="error">Đã lưu trữ</Tag>}
+          {isArchived && <Tag color="error">Đã xoá</Tag>}
         </div>
 
         <div style={{ display: "flex", alignItems: "center", gap: 6 }} onClick={(e) => e.stopPropagation()}>

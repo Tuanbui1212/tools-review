@@ -37,6 +37,12 @@ export const projectsApi = {
   inviteMember: (projectId: number, identifier: string) =>
     http.post<ProjectInvitation>(`/v1/projects/${projectId}/invitations`, { identifier }),
 
+  listInvitations: (projectId: number) =>
+    http.get<ProjectInvitation[]>(`/v1/projects/${projectId}/invitations`),
+
+  revokeInvitation: (projectId: number, invitationId: number) =>
+    http.delete<void>(`/v1/projects/${projectId}/invitations/${invitationId}`),
+
   removeMember: (projectId: number, userId: number) =>
     http.delete<void>(`/v1/projects/${projectId}/members/${userId}`),
 

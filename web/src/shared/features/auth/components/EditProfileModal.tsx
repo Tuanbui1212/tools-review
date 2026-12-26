@@ -17,6 +17,7 @@ export function EditProfileModal({ open, onClose }: { open: boolean; onClose(): 
   };
 
   const handleFinish = async ({ display_name }: { display_name: string }) => {
+    if (saving) return; // bấm Enter liên tiếp
     setSaving(true);
     setError(null);
     try {

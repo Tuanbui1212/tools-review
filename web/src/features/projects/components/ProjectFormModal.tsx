@@ -90,7 +90,8 @@ export function ProjectFormModal({ open, project, onClose }: ProjectFormModalPro
           id: project.id,
           input: {
             name: values.name.trim(),
-            description: values.description?.trim() || undefined,
+            // Xoá trắng mô tả cũ phải gửi chuỗi rỗng; bỏ trường này đi thì Main giữ nguyên
+            description: values.description?.trim() || (project.description ? "" : undefined),
             comic_type: values.comic_type,
             reading_direction: values.reading_direction,
             source_lang: values.source_lang,

@@ -3,6 +3,7 @@ import {
   ArrowUpOutlined,
   DeleteOutlined,
   HolderOutlined,
+  LoadingOutlined,
   ReloadOutlined,
 } from "@ant-design/icons";
 import { useSortable } from "@dnd-kit/sortable";
@@ -11,7 +12,7 @@ import { Badge, Button, Popconfirm, Tag, Tooltip } from "antd";
 import React from "react";
 
 import { brokenImageSvg, useMediaImage } from "../hooks/useMediaImage";
-import type { ChapterPanel } from "../types";
+import type { ChapterPanel, LivePanelResult } from "../types";
 
 interface Props {
   panel: ChapterPanel;
@@ -28,6 +29,8 @@ interface Props {
   onRescanPanel?: () => void;
   isRescanning?: boolean;
   onDeletePanel?: () => void;
+  /** Đang OCR cả chapter: "waiting" = chưa xong, hoặc kết quả khung vừa đọc */
+  liveStatus?: LivePanelResult | "waiting";
 }
 
 export const SortableDialoguePanelItem: React.FC<Props> = ({
@@ -44,6 +47,7 @@ export const SortableDialoguePanelItem: React.FC<Props> = ({
   onRescanPanel,
   isRescanning = false,
   onDeletePanel,
+  liveStatus,
 }) => {
   const {
     attributes,
@@ -136,7 +140,24 @@ export const SortableDialoguePanelItem: React.FC<Props> = ({
         </div>
         <div style={{ fontSize: 11, color: "var(--crt-muted)" }}>
           Trang {pageNumber}
-          {panel.ocr_status === "error" && (
+          {liveStatus === "waiting" && (
+            <Tag icon={<LoadingOutlined />} color="processing" style={{ marginLeft: 6, fontSize: 10, lineHeight: "16px" }}>
+              Đang đọc
+            </Tag>
+          )}
+          {liveStatus && liveStatus !== "waiting" && liveStatus.status === "ok" && (
+            <Tag color="success" style={{ marginLeft: 6, fontSize: 10, lineHeight: "16px" }}>
+              Mới: {liveStatus.dialogue_count ?? 0} câu
+            </Tag>
+          )}
+          {liveStatus && liveStatus !== "waiting" && liveStatus.status === "error" && (
+            <Tooltip title={`OCR lỗi sau 3 lần thử: ${liveStatus.error || "không rõ"}`}>
+              <Tag color="error" style={{ marginLeft: 6, fontSize: 10, lineHeight: "16px" }}>
+                Lỗi OCR
+              </Tag>
+            </Tooltip>
+          )}
+          {!liveStatus && panel.ocr_status === "error" && (
             <Tooltip title={`OCR lỗi sau 3 lần thử: ${panel.ocr_error || "không rõ"}`}>
               <Tag color="error" style={{ marginLeft: 6, fontSize: 10, lineHeight: "16px" }}>
                 Lỗi OCR

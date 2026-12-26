@@ -1,4 +1,4 @@
-import { ROLE_LABELS, SearchIcon, useDebounce, type SystemRole } from "@crt/shared";
+import { ROLE_LABELS, SearchIcon, errorMessage, useDebounce, type SystemRole } from "@crt/shared";
 import { Empty, Select, Spin, Tag } from "antd";
 import type { DefaultOptionType } from "antd/es/select";
 import { useMemo, useState } from "react";
@@ -24,7 +24,7 @@ export function UserSelectCombobox({
   projectId,
   value = [],
   onChange,
-  placeholder = "Gõ tìm kiếm theo username, họ tên hoặc email...",
+  placeholder = "Gõ username, họ tên hoặc email đầy đủ...",
   disabled = false,
 }: UserSelectComboboxProps) {
   const [searchInput, setSearchInput] = useState("");
@@ -34,6 +34,8 @@ export function UserSelectCombobox({
     data,
     isLoading,
     isFetching,
+    isError,
+    error,
     isFetchingNextPage,
     hasNextPage,
     fetchNextPage,
@@ -83,6 +85,8 @@ export function UserSelectCombobox({
       placeholder={placeholder}
       filterOption={false} // Tìm kiếm server-side, không lọc client-side
       onSearch={(val) => setSearchInput(val)}
+      // Chọn xong antd xoá chữ trong ô tìm nhưng không gọi onSearch: tự bỏ bộ lọc cũ
+      onSelect={() => setSearchInput("")}
       onChange={(vals) => onChange?.(vals as string[])}
       options={options}
       onPopupScroll={handlePopupScroll}
@@ -117,13 +121,17 @@ export function UserSelectCombobox({
                   </span>
                 )}
               </div>
-              <div style={{ fontSize: 12, color: "var(--crt-text-muted)", marginTop: 2 }}>
-                {u.email}
-              </div>
+              {u.email && (
+                <div style={{ fontSize: 12, color: "var(--crt-text-muted)", marginTop: 2 }}>
+                  {u.email}
+                </div>
+              )}
             </div>
-            <Tag color={roleColor} style={{ margin: 0, fontSize: 11 }}>
-              {ROLE_LABELS[u.system_role as SystemRole] ?? u.system_role}
-            </Tag>
+            {u.system_role && (
+              <Tag color={roleColor} style={{ margin: 0, fontSize: 11 }}>
+                {ROLE_LABELS[u.system_role as SystemRole] ?? u.system_role}
+              </Tag>
+            )}
           </div>
         );
       }}
@@ -135,7 +143,7 @@ export function UserSelectCombobox({
         ) : (
           <Empty
             image={Empty.PRESENTED_IMAGE_SIMPLE}
-            description="Không tìm thấy người dùng phù hợp"
+            description={isError ? errorMessage(error) : "Không tìm thấy người dùng phù hợp"}
           />
         )
       }

@@ -22,11 +22,13 @@ import { useState } from "react";
 
 import {
   useInviteMember,
+  usePendingInvitations,
   useProjectMembers,
   useRemoveMember,
+  useRevokeInvitation,
   useUpdateProject,
 } from "../hooks/useProjects";
-import type { Project, ProjectMember } from "../types";
+import type { Project, ProjectInvitation, ProjectMember } from "../types";
 import { UserSelectCombobox } from "./UserSelectCombobox";
 
 interface ProjectMembersTabProps {
@@ -40,6 +42,8 @@ export function ProjectMembersTab({ project, canManage }: ProjectMembersTabProps
   const inviteMember = useInviteMember(project.id);
   const removeMember = useRemoveMember(project.id);
   const updateProject = useUpdateProject();
+  const invitationsQuery = usePendingInvitations(project.id, canManage);
+  const revokeInvitation = useRevokeInvitation(project.id);
 
   const [inviteModalOpen, setInviteModalOpen] = useState(false);
   const [selectedIdentifiers, setSelectedIdentifiers] = useState<string[]>([]);
@@ -100,6 +104,15 @@ export function ProjectMembersTab({ project, canManage }: ProjectMembersTabProps
     }
   };
 
+  const handleRevoke = async (invitation: ProjectInvitation) => {
+    try {
+      await revokeInvitation.mutateAsync(invitation.id);
+      message.success(`Đã thu hồi lời mời gửi tới ${invitation.invitee_username}.`);
+    } catch (err) {
+      message.error(errorMessage(err));
+    }
+  };
+
   const handleTransferOwnership = async (member: ProjectMember) => {
     try {
       await updateProject.mutateAsync({
@@ -111,6 +124,48 @@ export function ProjectMembersTab({ project, canManage }: ProjectMembersTabProps
       message.error(errorMessage(err));
     }
   };
+
+  const invitationColumns: ColumnsType<ProjectInvitation> = [
+    {
+      title: "Người được mời",
+      dataIndex: "invitee_username",
+      key: "invitee",
+      render: (name: string) => <span style={{ fontWeight: 600 }}>@{name}</span>,
+    },
+    {
+      title: "Người mời",
+      dataIndex: "inviter_username",
+      key: "inviter",
+      width: 200,
+      render: (name: string) => `@${name}`,
+    },
+    {
+      title: "Ngày mời",
+      dataIndex: "created_at",
+      key: "created_at",
+      width: 180,
+      render: (date: string) => new Date(date).toLocaleString("vi-VN"),
+    },
+    {
+      title: "Hành động",
+      key: "actions",
+      width: 220,
+      render: (_, record) => (
+        <Popconfirm
+          title="Thu hồi lời mời"
+          description={`Thu hồi lời mời đã gửi tới ${record.invitee_username}?`}
+          okText="Thu hồi"
+          cancelText="Huỷ"
+          okButtonProps={{ danger: true }}
+          onConfirm={() => handleRevoke(record)}
+        >
+          <Button size="small" type="link" danger>
+            Thu hồi
+          </Button>
+        </Popconfirm>
+      ),
+    },
+  ];
 
   const columns: ColumnsType<ProjectMember> = [
     {
@@ -223,6 +278,15 @@ export function ProjectMembersTab({ project, canManage }: ProjectMembersTabProps
       }
       style={{ marginTop: 16 }}
     >
+      {membersQuery.isError && (
+        <Alert
+          type="error"
+          showIcon
+          message={errorMessage(membersQuery.error)}
+          action={<Button onClick={() => void membersQuery.refetch()}>Thử lại</Button>}
+          style={{ marginBottom: 16 }}
+        />
+      )}
       <Table
         rowKey="user_id"
         loading={membersQuery.isLoading}
@@ -230,6 +294,26 @@ export function ProjectMembersTab({ project, canManage }: ProjectMembersTabProps
         dataSource={membersQuery.data ?? []}
         pagination={false}
       />
+
+      {canManage && invitationsQuery.isError && (
+        <Alert
+          type="error"
+          showIcon
+          message={errorMessage(invitationsQuery.error)}
+          action={<Button onClick={() => void invitationsQuery.refetch()}>Thử lại</Button>}
+          style={{ marginTop: 16 }}
+        />
+      )}
+      {canManage && !!invitationsQuery.data?.length && (
+        <Table
+          rowKey="id"
+          title={() => `Lời mời đang chờ phản hồi (${invitationsQuery.data.length})`}
+          columns={invitationColumns}
+          dataSource={invitationsQuery.data}
+          pagination={false}
+          style={{ marginTop: 24 }}
+        />
+      )}
 
       <Modal
         title="Mời thành viên vào dự án"
@@ -252,7 +336,7 @@ export function ProjectMembersTab({ project, canManage }: ProjectMembersTabProps
       >
         <p style={{ color: "var(--crt-text-muted)", fontSize: 13, marginBottom: 16 }}>
           Tìm kiếm và chọn các người dùng muốn mời vào dự án. Bạn có thể chọn nhiều người cùng lúc.
-          Hệ thống hỗ trợ tìm kiếm theo username, họ tên, email và tự động cuộn tải thêm.
+          Hệ thống hỗ trợ tìm kiếm theo username, họ tên hoặc email đầy đủ, và tự động cuộn tải thêm.
         </p>
 
         {inviteErrors.length > 0 && (

@@ -36,8 +36,12 @@ export function useExtractSinglePageDialogues(chapterId: number) {
   return useMutation({
     mutationFn: ({ pageId, options }: { pageId: number; options?: DialogueExtractOptions }) =>
       chapterApi.extractSinglePageDialogues(chapterId, pageId, options),
-    onSuccess: () => {
+    // Cả khi lỗi: Main lưu khung mới (bước 1) trước khi OCR (bước 2), nên OCR lỗi thì khung và
+    // lời thoại cũ của trang cũng đã đổi
+    onSettled: () => {
       queryClient.invalidateQueries({ queryKey: ["chapters", chapterId, "dialogues"] });
+      queryClient.invalidateQueries({ queryKey: ["chapters", chapterId, "panels"] });
+      queryClient.invalidateQueries({ queryKey: ["chapter-pages"] });
     },
   });
 }

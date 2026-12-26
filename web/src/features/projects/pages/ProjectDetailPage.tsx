@@ -1,8 +1,8 @@
 import {
+  TrashIcon,
   BookOpenIcon,
   EditIcon,
   FilmIcon,
-  FolderIcon,
   PageHeader,
   UsersIcon,
   useAuth,
@@ -10,14 +10,14 @@ import {
   LoadError,
   shouldShowLoadError,
 } from "@crt/shared";
-import { Alert, App, Breadcrumb, Button, Spin, Tabs, Tag } from "antd";
+import { Alert, App, Button, Popconfirm, Spin, Tabs, Tag } from "antd";
 import { useMemo } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 
 import { ChapterListTab } from "../../chapters";
 import { ProjectMembersTab } from "../components/ProjectMembersTab";
 import { ProjectSettingsTab } from "../components/ProjectSettingsTab";
-import { useProject, useRestoreProject } from "../hooks/useProjects";
+import { useDeleteProject, useProject, useRestoreProject } from "../hooks/useProjects";
 import {
   AUTOMATION_LEVEL_LABELS,
   COMIC_TYPE_LABELS,
@@ -32,6 +32,7 @@ export function ProjectDetailPage() {
   const projectQuery = useProject(projectId);
   const project = projectQuery.data;
   const restoreProject = useRestoreProject();
+  const deleteProject = useDeleteProject();
   const { message } = App.useApp();
   const isArchived = Boolean(project?.deleted_at);
 
@@ -40,7 +41,7 @@ export function ProjectDetailPage() {
     return actor.system_role === "admin" || actor.system_role === "root" || project.my_role === "owner";
   }, [actor, project]);
 
-  // Dự án đã lưu trữ chỉ được xem; muốn sửa phải khôi phục trước (D061)
+  // Dự án đã xoá chỉ được xem; muốn sửa phải khôi phục trước (D061)
   const canManage = useMemo(() => {
     if (!actor || !project || isArchived) return false;
     return actor.system_role === "admin" || project.my_role === "owner";
@@ -55,6 +56,16 @@ export function ProjectDetailPage() {
       project.my_role === "member"
     );
   }, [actor, project, isArchived]);
+
+  const handleDelete = async () => {
+    try {
+      await deleteProject.mutateAsync(projectId);
+      message.success("Đã xoá dự án");
+      navigate("/projects");
+    } catch (err) {
+      message.error(errorMessage(err));
+    }
+  };
 
   const handleRestore = async () => {
     try {
@@ -129,26 +140,17 @@ export function ProjectDetailPage() {
 
   return (
     <>
-      <Breadcrumb
-        style={{ marginBottom: 16 }}
-        items={[
-          {
-            title: <Link to="/projects">Dự án</Link>,
-          },
-          {
-            title: project.name,
-          },
-        ]}
-      />
+      <Link to="/projects" style={{ display: "inline-block", marginBottom: 16 }}>
+        ← Quay lại danh sách dự án
+      </Link>
 
       <PageHeader
-        icon={<FolderIcon size={24} />}
         title={
           <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
             <span>{project.name}</span>
             {project.my_role === "owner" && <Tag color="gold">Chủ sở hữu</Tag>}
             {project.my_role === "member" && <Tag color="blue">Thành viên</Tag>}
-            {project.deleted_at && <Tag color="error">Đã lưu trữ</Tag>}
+            {project.deleted_at && <Tag color="error">Đã xoá</Tag>}
           </div>
         }
         subtitle={
@@ -160,16 +162,6 @@ export function ProjectDetailPage() {
             <span>Tạo bởi: <strong>@{project.owner_username}</strong></span>
           </div>
         }
-        extra={
-          canManage ? (
-            <Button
-              icon={<EditIcon size={16} />}
-              onClick={() => navigate(`/projects/${project.id}/edit`)}
-            >
-              Chỉnh sửa dự án
-            </Button>
-          ) : undefined
-        }
       />
 
       {isArchived && (
@@ -177,7 +169,7 @@ export function ProjectDetailPage() {
           type="warning"
           showIcon
           style={{ marginBottom: 16 }}
-          message="Dự án đã được lưu trữ"
+          message="Dự án đã bị xoá"
           description="Dự án chỉ xem được. Khôi phục để tiếp tục chỉnh sửa, mời thành viên và làm việc với các tập truyện."
           action={
             canRestore ? (
@@ -190,6 +182,29 @@ export function ProjectDetailPage() {
       )}
 
       <Tabs defaultActiveKey="chapters" items={items} />
+
+      {canManage && (
+        <div style={{ display: "flex", justifyContent: "flex-end", flexWrap: "wrap", gap: 12, marginTop: 24 }}>
+          <Button
+            icon={<EditIcon size={16} />}
+            onClick={() => navigate(`/projects/${project.id}/edit`)}
+          >
+            Chỉnh sửa dự án
+          </Button>
+          <Popconfirm
+            title="Xoá dự án này?"
+            description="Dự án sẽ ẩn khỏi danh sách và có thể khôi phục."
+            okText="Xoá"
+            cancelText="Huỷ"
+            okButtonProps={{ danger: true }}
+            onConfirm={handleDelete}
+          >
+            <Button danger icon={<TrashIcon size={16} />} loading={deleteProject.isPending}>
+              Xoá dự án
+            </Button>
+          </Popconfirm>
+        </div>
+      )}
     </>
   );
 }

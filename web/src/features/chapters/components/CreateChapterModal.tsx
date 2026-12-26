@@ -50,7 +50,8 @@ export function CreateChapterModal({
       if (isEditing && chapterToEdit) {
         await updateMutation.mutateAsync({
           chapter_number: values.chapter_number,
-          title: values.title || null,
+          // Xoá trắng tiêu đề phải gửi chuỗi rỗng: Main coi null là "không đổi"
+          title: values.title?.trim() || (chapterToEdit.title ? "" : null),
         });
         message.success("Cập nhật thông tin tập truyện thành công");
       } else {

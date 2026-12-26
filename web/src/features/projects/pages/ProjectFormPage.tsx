@@ -1,4 +1,9 @@
-import { errorMessage, FolderIcon, PageHeader } from "@crt/shared";
+import {
+  errorMessage,
+  LoadError,
+  PageHeader,
+  shouldShowLoadError,
+} from "@crt/shared";
 import {
   Alert,
   Breadcrumb,
@@ -120,7 +125,8 @@ export function ProjectFormPage() {
           id: project.id,
           input: {
             name: values.name.trim(),
-            description: values.description?.trim() || undefined,
+            // Xoá trắng mô tả cũ phải gửi chuỗi rỗng; bỏ trường này đi thì Main giữ nguyên
+            description: values.description?.trim() || (project.description ? "" : undefined),
             comic_type: values.comic_type,
             reading_direction: values.reading_direction,
             source_lang: values.source_lang,
@@ -159,20 +165,16 @@ export function ProjectFormPage() {
     );
   }
 
-  if (isEditing && (projectQuery.isError || !project)) {
+  // Lỗi mạng khi tải lại nền thì giữ form (không làm mất nội dung đang nhập)
+  if (isEditing && (shouldShowLoadError(projectQuery.error, Boolean(project)) || !project)) {
     return (
-      <div style={{ maxWidth: 800, margin: "40px auto", padding: "0 20px" }}>
-        <Alert
-          type="error"
-          message="Không tìm thấy dự án"
-          description="Dự án không tồn tại hoặc bạn không có quyền chỉnh sửa."
-          action={
-            <Button type="primary" onClick={() => navigate("/projects")}>
-              Quay lại danh sách dự án
-            </Button>
-          }
-        />
-      </div>
+      <LoadError
+        error={projectQuery.error}
+        notFoundTitle="Không mở được dự án"
+        backLabel="Quay lại danh sách dự án"
+        onBack={() => navigate("/projects")}
+        onRetry={() => void projectQuery.refetch()}
+      />
     );
   }
 
@@ -194,7 +196,6 @@ export function ProjectFormPage() {
       />
 
       <PageHeader
-        icon={<FolderIcon size={24} />}
         title={isEditing ? `Chỉnh sửa dự án: ${project?.name}` : "Tạo dự án truyện mới"}
         subtitle={
           isEditing

@@ -1,9 +1,11 @@
 import { RequireAuth } from "@crt/shared";
 import { Navigate, Route, Routes } from "react-router-dom";
 
+import { AuditLogsPage } from "../features/audit-logs";
 import { LoginPage } from "../features/auth";
 import { ChapterPagesPage, CreateChapterPage } from "../features/chapters";
 import { ProjectDetailPage, ProjectFormPage, ProjectsPage } from "../features/projects";
+import { StoragePage } from "../features/storage";
 import { UsersPage } from "../features/users";
 import { MainLayout } from "./layout/MainLayout";
 
@@ -30,6 +32,22 @@ export function AppRouter() {
           element={
             <RequireAuth roles={["admin", "root"]}>
               <UsersPage />
+            </RequireAuth>
+          }
+        />
+        <Route
+          path="storage"
+          element={
+            <RequireAuth roles={["admin"]}>
+              <StoragePage />
+            </RequireAuth>
+          }
+        />
+        <Route
+          path="audit-logs"
+          element={
+            <RequireAuth roles={["admin"]}>
+              <AuditLogsPage />
             </RequireAuth>
           }
         />

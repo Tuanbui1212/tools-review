@@ -1,20 +1,17 @@
-import { ArchiveIcon, EditIcon, errorMessage } from "@crt/shared";
+import { EditIcon, errorMessage } from "@crt/shared";
 import {
   Alert,
   App,
   Button,
   Card,
-  Divider,
   Form,
   Input,
-  Popconfirm,
   Radio,
   Select,
 } from "antd";
 import { useEffect, useState } from "react";
-import { useNavigate } from "react-router-dom";
 
-import { useDeleteProject, useUpdateProject } from "../hooks/useProjects";
+import { useUpdateProject } from "../hooks/useProjects";
 import {
   AUTOMATION_LEVEL_LABELS,
   COMIC_TYPE_LABELS,
@@ -63,12 +60,10 @@ const COMMON_GENRES = [
 
 export function ProjectSettingsTab({ project, canManage }: ProjectSettingsTabProps) {
   const { message } = App.useApp();
-  const navigate = useNavigate();
   const [form] = Form.useForm<FormValues>();
   const [error, setError] = useState<string | null>(null);
 
   const updateProject = useUpdateProject();
-  const deleteProject = useDeleteProject();
 
   useEffect(() => {
     form.setFieldsValue({
@@ -90,7 +85,8 @@ export function ProjectSettingsTab({ project, canManage }: ProjectSettingsTabPro
         id: project.id,
         input: {
           name: values.name.trim(),
-          description: values.description?.trim() || undefined,
+          // Xoá trắng mô tả cũ phải gửi chuỗi rỗng; bỏ trường này đi thì Main giữ nguyên
+          description: values.description?.trim() || (project.description ? "" : undefined),
           comic_type: values.comic_type,
           reading_direction: values.reading_direction,
           source_lang: values.source_lang,
@@ -102,16 +98,6 @@ export function ProjectSettingsTab({ project, canManage }: ProjectSettingsTabPro
       message.success("Đã cập nhật cài đặt dự án thành công!");
     } catch (err) {
       setError(errorMessage(err));
-    }
-  };
-
-  const handleArchive = async () => {
-    try {
-      await deleteProject.mutateAsync(project.id);
-      message.success("Dự án đã được lưu trữ (soft-deleted).");
-      navigate("/projects");
-    } catch (err) {
-      message.error(errorMessage(err));
     }
   };
 
@@ -247,31 +233,6 @@ export function ProjectSettingsTab({ project, canManage }: ProjectSettingsTabPro
           )}
         </Form>
 
-        {canManage && (
-          <>
-            <Divider style={{ borderColor: "var(--crt-border)" }} />
-            <div style={{ marginTop: 24 }}>
-              <h4 style={{ color: "var(--crt-status-locked)", margin: "0 0 8px 0" }}>
-                Khu vực nguy hiểm
-              </h4>
-              <p style={{ color: "var(--crt-text-muted)", fontSize: 13, marginBottom: 16 }}>
-                Lưu trữ dự án sẽ ẩn dự án khỏi danh sách hoạt động nhưng vẫn bảo lưu dữ liệu để có thể phục hồi khi cần.
-              </p>
-              <Popconfirm
-                title="Lưu trữ dự án này?"
-                description="Dự án sẽ được đưa vào kho lưu trữ (soft delete). Bạn có chắc chắn không?"
-                okText="Đồng ý lưu trữ"
-                cancelText="Huỷ"
-                okButtonProps={{ danger: true }}
-                onConfirm={handleArchive}
-              >
-                <Button danger icon={<ArchiveIcon size={16} />} loading={deleteProject.isPending}>
-                  Lưu trữ dự án (Archive)
-                </Button>
-              </Popconfirm>
-            </div>
-          </>
-        )}
       </Card>
     </div>
   );

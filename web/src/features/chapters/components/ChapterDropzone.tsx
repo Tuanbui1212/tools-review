@@ -3,6 +3,7 @@ import { Alert, Button, message, Progress, Upload } from "antd";
 import type { UploadFile } from "antd/es/upload/interface";
 import { useRef, useState } from "react";
 
+import { uploadProgressText } from "../api/chapterApi";
 import { useUploadImages } from "../hooks/useChapters";
 
 const { Dragger } = Upload;
@@ -16,6 +17,7 @@ interface ChapterDropzoneProps {
 export function ChapterDropzone({ chapterId, projectId, onSuccess }: ChapterDropzoneProps) {
   const [uploading, setUploading] = useState(false);
   const [percent, setPercent] = useState(0);
+  const [statusText, setStatusText] = useState("");
 
   const uploadImagesMutation = useUploadImages(chapterId, projectId);
   const batchFilesRef = useRef<File[]>([]);
@@ -27,19 +29,26 @@ export function ChapterDropzone({ chapterId, projectId, onSuccess }: ChapterDrop
     if (!filesToUpload.length) return;
 
     setUploading(true);
-    setPercent(20);
+    setPercent(0);
+    setStatusText(`Chuẩn bị tải lên ${filesToUpload.length} trang...`);
 
     try {
-      setPercent(50);
-      await uploadImagesMutation.mutateAsync(filesToUpload);
-      setPercent(100);
+      await uploadImagesMutation.mutateAsync({
+        files: filesToUpload,
+        onProgress: (p) => {
+          setPercent(p.percent);
+          setStatusText(uploadProgressText(p));
+        },
+      });
       message.success(`Đã tải lên thành công ${filesToUpload.length} trang ảnh`);
       onSuccess?.();
     } catch (err) {
       message.error(errorMessage(err));
+      onSuccess?.(); // có thể đã lưu được một phần: tải lại danh sách trang
     } finally {
       setUploading(false);
       setPercent(0);
+      setStatusText("");
     }
   };
 
@@ -96,7 +105,7 @@ export function ChapterDropzone({ chapterId, projectId, onSuccess }: ChapterDrop
             type="info"
             message={
               <div>
-                <span style={{ fontWeight: 600 }}>Đang tải lên và xử lý kiểm định ảnh...</span>
+                <span style={{ fontWeight: 600 }}>{statusText}</span>
                 <Progress percent={percent} status="active" strokeColor="var(--crt-accent)" style={{ marginTop: 8 }} />
               </div>
             }

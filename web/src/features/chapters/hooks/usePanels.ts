@@ -40,7 +40,9 @@ export function useExtractPagePanels(chapterId: number, pageId: number | null) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: () => chapterApi.extractPagePanels(chapterId, pageId!),
-    onSuccess: () => {
+    // Lời thoại của khung cũ bị xoá theo. Quá giờ / mất mạng thì Main vẫn có thể đã làm xong
+    onSettled: () => {
+      queryClient.invalidateQueries({ queryKey: ["chapters", chapterId, "dialogues"] });
       queryClient.invalidateQueries({ queryKey: ["chapter-pages", pageId, "panels"] });
       queryClient.invalidateQueries({ queryKey: ["chapters", chapterId, "panels"] });
     },
@@ -52,6 +54,7 @@ export function useUpdatePagePanels(pageId: number, chapterId: number) {
   return useMutation({
     mutationFn: (panels: PagePanelItem[]) => chapterApi.updatePagePanels(pageId, panels),
     onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["chapters", chapterId, "dialogues"] });
       queryClient.invalidateQueries({ queryKey: ["chapter-pages", pageId, "panels"] });
       queryClient.invalidateQueries({ queryKey: ["chapters", chapterId, "panels"] });
     },
@@ -63,6 +66,7 @@ export function useReorderPanels(chapterId: number) {
   return useMutation({
     mutationFn: (panelIds: number[]) => chapterApi.reorderPanels(chapterId, panelIds),
     onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["chapter-pages"] });
       queryClient.invalidateQueries({ queryKey: ["chapters", chapterId, "panels"] });
     },
   });
@@ -73,6 +77,7 @@ export function useDeletePanel(chapterId: number) {
   return useMutation({
     mutationFn: (panelId: number) => chapterApi.deletePanel(chapterId, panelId),
     onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["chapter-pages"] });
       queryClient.invalidateQueries({ queryKey: ["chapters", chapterId, "panels"] });
       queryClient.invalidateQueries({ queryKey: ["chapters", chapterId, "dialogues"] });
     },
@@ -159,6 +164,9 @@ export function useTaskProgress(
       setWsOpen(false);
       return;
     }
+    // Chuyển thẳng sang task khác: bỏ trạng thái "đã xong / lỗi" của task cũ, nếu không polling
+    // dự phòng của task mới sẽ bị tắt
+    setTask((prev) => (prev && prev.task_id !== taskId ? null : prev));
 
     const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
     const token = getAccessToken();
@@ -216,4 +224,54 @@ export function useTaskProgress(
   }, [taskId]);
 
   return task;
+}
+
+/** Task gần nhất của chapter theo loại: báo lỗi lần trước + theo dõi tiếp task đang chạy
+ * sau khi tải lại trang (task chạy ngầm trên worker, không phụ thuộc trình duyệt). */
+export function useLastChapterTask(chapterId: number, taskType: string) {
+  return useQuery({
+    queryKey: ["chapters", chapterId, "tasks", taskType],
+    queryFn: async () => {
+      const tasks = await chapterApi.listChapterTasks(chapterId, taskType);
+      return tasks[0] ?? null;
+    },
+    enabled: !!chapterId,
+    refetchOnMount: "always",
+  });
+}
+
+/** Lần cắt khung cả chapter gần nhất. */
+export function useLastExtractTask(chapterId: number) {
+  return useLastChapterTask(chapterId, "ai.extract_panels");
+}
+
+/**
+ * Mở lại tab (tải lại trang / chuyển tab) khi task vẫn đang chạy: theo dõi tiếp task đó.
+ * Chỉ tự nối lại 1 lần mỗi lần mở, không giành lại task người dùng đã đóng.
+ */
+export function useResumeRunningTask(
+  lastTaskQuery: { data?: PipelineTask | null; isFetchedAfterMount: boolean },
+  activeTaskId: string | null,
+  setActiveTaskId: (id: string) => void,
+) {
+  const resumedRef = useRef(false);
+  // Chỉ dùng dữ liệu vừa hỏi lại server (cache cũ có thể còn "processing" của task đã xong)
+  const lastTask = lastTaskQuery.isFetchedAfterMount ? lastTaskQuery.data : undefined;
+  useEffect(() => {
+    if (resumedRef.current || lastTask === undefined) return;
+    resumedRef.current = true;
+    if (!lastTask) return;
+    if (!activeTaskId && (lastTask.status === "pending" || lastTask.status === "processing")) {
+      setActiveTaskId(lastTask.task_id);
+    }
+  }, [lastTask, activeTaskId, setActiveTaskId]);
+
+  // Task bị kẹt được hệ thống (BT-04) tự chạy lại dưới mã mới: chuyển sang theo dõi task mới
+  const followedRetryRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!lastTask?.retry_of || followedRetryRef.current === lastTask.task_id) return;
+    if (lastTask.status !== "pending" && lastTask.status !== "processing") return;
+    followedRetryRef.current = lastTask.task_id;
+    setActiveTaskId(lastTask.task_id);
+  }, [lastTask, setActiveTaskId]);
 }

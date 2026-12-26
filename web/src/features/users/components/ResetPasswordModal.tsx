@@ -16,7 +16,7 @@ export function ResetPasswordModal({ user, onClose }: { user: User | null; onClo
   };
 
   const handleFinish = async ({ new_password }: { new_password: string }) => {
-    if (!user) return;
+    if (!user || resetPassword.isPending) return;
     setError(null);
     try {
       await resetPassword.mutateAsync({ id: user.id, newPassword: new_password });

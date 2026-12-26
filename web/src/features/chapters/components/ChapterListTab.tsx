@@ -1,5 +1,6 @@
 import { errorMessage, FilmIcon } from "@crt/shared";
 import {
+  Alert,
   Button,
   Card,
   Empty,
@@ -32,24 +33,24 @@ export function ChapterListTab({ projectId, canEdit, canManage }: ChapterListTab
   const [modalOpen, setModalOpen] = useState(false);
   const [editingChapter, setEditingChapter] = useState<Chapter | null>(null);
 
-  const { data, isLoading } = useChapters(projectId, {
+  const { data, isLoading, isError, error, refetch, isPlaceholderData } = useChapters(projectId, {
+    page: currentPage,
+    page_size: PAGE_SIZE,
     status: statusFilter === "all" ? undefined : statusFilter,
   });
   const deleteMutation = useDeleteChapter(projectId);
 
   const chapters = data?.items ?? [];
+  const total = data?.total ?? 0;
 
   // Tự động lùi trang nếu số trang tối đa giảm xuống (ví dụ xóa hết chapter ở trang 3 thì lùi về trang 2)
   useEffect(() => {
-    if (chapters.length > 0) {
-      const maxPage = Math.max(1, Math.ceil(chapters.length / PAGE_SIZE));
-      if (currentPage > maxPage) {
-        setCurrentPage(maxPage);
-      }
-    } else if (currentPage > 1) {
-      setCurrentPage(1);
+    if (!data || isPlaceholderData) return; // đang tải / lỗi: giữ nguyên trang đang xem
+    const maxPage = Math.max(1, Math.ceil(data.total / PAGE_SIZE));
+    if (currentPage > maxPage) {
+      setCurrentPage(maxPage);
     }
-  }, [chapters.length, currentPage]);
+  }, [data, isPlaceholderData, currentPage]);
 
   const nextChapterNumber = useMemo(() => {
     if (!chapters.length) return 1;
@@ -63,7 +64,7 @@ export function ChapterListTab({ projectId, canEdit, canManage }: ChapterListTab
       message.success("Đã xoá tập truyện");
 
       // Tính toán nếu xóa chapter cuối cùng của trang hiện tại thì lùi trang ngay lập tức
-      const remainingTotal = chapters.length - 1;
+      const remainingTotal = total - 1;
       const maxPageAfterDelete = Math.max(1, Math.ceil(remainingTotal / PAGE_SIZE));
       if (currentPage > maxPageAfterDelete) {
         setCurrentPage(maxPageAfterDelete);
@@ -155,7 +156,7 @@ export function ChapterListTab({ projectId, canEdit, canManage }: ChapterListTab
           {canManage && (
             <Popconfirm
               title="Xoá tập truyện này?"
-              description="Tập truyện sẽ được chuyển vào mục lưu trữ và có thể khôi phục."
+              description="Tập truyện đã xoá có thể khôi phục."
               okText="Xoá"
               cancelText="Huỷ"
               okButtonProps={{ danger: true }}
@@ -214,16 +215,26 @@ export function ChapterListTab({ projectId, canEdit, canManage }: ChapterListTab
         )}
       </div>
 
+      {isError && (
+        <Alert
+          type="error"
+          showIcon
+          message={errorMessage(error)}
+          action={<Button onClick={() => void refetch()}>Thử lại</Button>}
+          style={{ marginBottom: 16 }}
+        />
+      )}
       <Table
         rowKey="id"
         columns={columns}
         dataSource={chapters}
         loading={isLoading}
         pagination={
-          chapters.length > PAGE_SIZE
+          total > PAGE_SIZE
             ? {
                 current: currentPage,
                 pageSize: PAGE_SIZE,
+                total,
                 onChange: (page) => setCurrentPage(page),
                 showTotal: (total) => `Tổng ${total} tập truyện`,
                 hideOnSinglePage: true,
@@ -234,10 +245,16 @@ export function ChapterListTab({ projectId, canEdit, canManage }: ChapterListTab
         locale={{
           emptyText: (
             <Empty
-              description="Chưa có tập truyện nào trong dự án này"
+              description={
+                isError
+                  ? "Không tải được danh sách tập truyện"
+                  : statusFilter === "all"
+                    ? "Chưa có tập truyện nào trong dự án này"
+                    : "Không có tập truyện nào ở trạng thái này"
+              }
               image={Empty.PRESENTED_IMAGE_SIMPLE}
             >
-              {canEdit && (
+              {canEdit && !isError && statusFilter === "all" && (
                 <Button
                   type="primary"
                   style={{ background: "#52c41a", borderColor: "#52c41a", fontWeight: 600 }}

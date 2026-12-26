@@ -3,7 +3,6 @@ import {
   PlusIcon,
   ROLE_LABELS,
   SearchIcon,
-  UsersIcon,
   errorMessage,
   useAuth,
   useDebounce,
@@ -49,7 +48,8 @@ export function UsersPage() {
 
   // Tự động lùi trang nếu số trang tối đa giảm xuống (ví dụ xoá/khoá user ở trang cuối)
   useEffect(() => {
-    const total = list.data?.total ?? 0;
+    if (!list.data) return; // đang tải / lỗi: giữ nguyên trang đang xem
+    const total = list.data.total;
     if (total > 0) {
       const maxPage = Math.max(1, Math.ceil(total / PAGE_SIZE));
       if (page > maxPage) {
@@ -58,7 +58,7 @@ export function UsersPage() {
     } else if (page > 1) {
       setPage(1);
     }
-  }, [list.data?.total, page]);
+  }, [list.data, page]);
 
   const setLocked = useSetUserLocked();
 
@@ -90,7 +90,6 @@ export function UsersPage() {
   return (
     <>
       <PageHeader
-        icon={<UsersIcon size={24} />}
         title="Quản lý user"
         subtitle={
           actor.system_role === "admin"
@@ -149,6 +148,7 @@ export function UsersPage() {
             type="error"
             showIcon
             message={errorMessage(list.error)}
+            action={<Button onClick={() => void list.refetch()}>Thử lại</Button>}
             style={{ margin: 16 }}
           />
         )}

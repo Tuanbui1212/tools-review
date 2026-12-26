@@ -1,11 +1,18 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { createContext, useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { createContext, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
-import { isClientError, NETWORK_ERROR_MESSAGE, setAuthHandler } from "../../../lib/http";
+import { ApiError, isClientError, NETWORK_ERROR_MESSAGE, setAuthHandler } from "../../../lib/http";
 import { authApi } from "../api/authApi";
 import { sessionEndedMessage } from "../lib/messages";
 import { refreshSession } from "../lib/refreshSession";
-import { clearTokens, getAccessToken, getRefreshToken, saveTokens } from "../lib/tokenStore";
+import {
+  clearTokens,
+  getAccessToken,
+  getRefreshToken,
+  getTokenUserId,
+  peekRefreshToken,
+  saveTokens,
+} from "../lib/tokenStore";
 import type { Client, User } from "../types";
 
 export type AuthStatus = "loading" | "authenticated" | "anonymous";
@@ -30,8 +37,12 @@ export function AuthProvider({ client, children }: { client: Client; children: R
   const [user, setUser] = useState<User | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
+  // Phiên đã kết thúc kèm lý do cụ thể: bước khôi phục phiên không ghi đè bằng lý do chung chung
+  const sessionEndedRef = useRef(false);
+
   const endSession = useCallback(
     (code: string | null) => {
+      sessionEndedRef.current = true;
       clearTokens(client);
       queryClient.clear();
       setUser(null);
@@ -46,7 +57,15 @@ export function AuthProvider({ client, children }: { client: Client; children: R
       getAccessToken,
       refresh: async () => {
         try {
+          const previousUserId = getTokenUserId();
           await refreshSession(client);
+          if (previousUserId !== null && previousUserId !== getTokenUserId()) {
+            // Tab khác đã đăng nhập tài khoản khác: tải lại trang, không gửi tiếp thao tác của
+            // người cũ bằng quyền của người mới.
+            window.location.reload();
+            // Chờ trang tải lại: trả false thì nơi gọi coi là hết phiên và xoá luôn token của người mới
+            return new Promise<boolean>(() => {});
+          }
           return true;
         } catch (error) {
           // Chỉ đăng xuất khi Main TỪ CHỐI refresh token (4xx). Mất mạng / Main lỗi 5xx:
@@ -83,7 +102,7 @@ export function AuthProvider({ client, children }: { client: Client; children: R
       } catch (error) {
         if (cancelled) return;
         if (isClientError(error)) {
-          endSession(error.code);
+          if (!sessionEndedRef.current) endSession(error.code);
         } else {
           // Mất mạng / Main tắt / Main lỗi 5xx: giữ token để lần sau vào lại được.
           setStatus("anonymous");
@@ -107,12 +126,15 @@ export function AuthProvider({ client, children }: { client: Client; children: R
   );
 
   const logout = useCallback(async () => {
-    const token = getRefreshToken(client);
+    let ended = false;
     try {
-      if (token) await authApi.logout(token);
-    } catch {
+      if (peekRefreshToken(client)) await authApi.logout(() => peekRefreshToken(client));
+    } catch (error) {
       // Main không phản hồi vẫn đăng xuất ở phía trình duyệt.
+      // 401: phiên của tab này đã chết từ trước, token đang lưu có thể là phiên mới của tab khác.
+      ended = error instanceof ApiError && error.status === 401;
     } finally {
+      if (!ended) getRefreshToken(client); // nhận token đang lưu là của tab này để endSession xoá
       endSession(null);
     }
   }, [client, endSession]);

@@ -35,7 +35,8 @@ import {
   Tag,
   Tooltip,
 } from "antd";
-import React, { useEffect, useMemo, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 
 import {
   useChapterDialogues,
@@ -48,25 +49,35 @@ import {
 import {
   useChapterPanels,
   useDeletePanel,
+  useLastChapterTask,
   useReorderPanels,
+  useResumeRunningTask,
   useTaskProgress,
 } from "../hooks/usePanels";
 import type {
   Chapter,
   ChapterPage,
   ChapterPanel,
+  LivePanelResult,
+  PanelDialogue,
   PanelDialogueItem,
 } from "../types";
 import { DialogueCanvasViewer } from "./DialogueCanvasViewer";
 import { chapterApi } from "../api/chapterApi";
 import { DialogueGlossaryModal } from "./DialogueGlossaryModal";
+import { DialogueLivePreview } from "./DialogueLivePreview";
 import { SortableDialogueCard } from "./SortableDialogueCard";
 import { SortableDialoguePanelItem } from "./SortableDialoguePanelItem";
+
+// Mảng rỗng cố định: `= []` tạo mảng mới mỗi lần render làm useEffect đồng bộ chạy lặp vô hạn
+const NO_PANELS: ChapterPanel[] = [];
+const NO_DIALOGUES: PanelDialogue[] = [];
 
 interface Props {
   chapter: Chapter;
   pages: ChapterPage[];
   canEdit: boolean;
+  onDirtyChange?: (dirty: boolean) => void;
 }
 
 interface LocalPageGroup {
@@ -81,7 +92,7 @@ const KIND_OPTIONS = [
   { value: "sfx", label: "⚪ Hiệu ứng (SFX)" },
 ];
 
-export const ChapterDialoguesTab: React.FC<Props> = ({ chapter, pages, canEdit }) => {
+export const ChapterDialoguesTab: React.FC<Props> = ({ chapter, pages, canEdit, onDirtyChange }) => {
   const [selectedPanelId, setSelectedPanelId] = useState<number | null>(null);
   const [selectedDialogueIndex, setSelectedDialogueIndex] = useState<number | null>(null);
 
@@ -96,11 +107,17 @@ export const ChapterDialoguesTab: React.FC<Props> = ({ chapter, pages, canEdit }
 
   // Task tiến độ WebSocket
   const [activeTaskId, setActiveTaskId] = useState<string | null>(null);
+  const queryClient = useQueryClient();
+  // Khung nằm trong lần OCR đang chạy (cả chapter, hoặc chỉ các khung lỗi khi đọc lại)
+  const [runPanelIds, setRunPanelIds] = useState<number[]>([]);
 
   // Queries
-  const { data: panels = [], refetch: refetchPanels } = useChapterPanels(chapter.id);
-  const { data: allChapterDialogues = [], refetch: refetchChapterDialogues } =
-    useChapterDialogues(chapter.id);
+  const panelsQuery = useChapterPanels(chapter.id);
+  const { data: panels = NO_PANELS, refetch: refetchPanels } = panelsQuery;
+  const dialoguesQuery = useChapterDialogues(chapter.id);
+  const { data: allChapterDialogues = NO_DIALOGUES, refetch: refetchChapterDialogues } =
+    dialoguesQuery;
+  const loadError = panelsQuery.error ?? dialoguesQuery.error;
 
   // Mutations
   const extractMutation = useTriggerExtractDialogues(chapter.id);
@@ -137,6 +154,14 @@ export const ChapterDialoguesTab: React.FC<Props> = ({ chapter, pages, canEdit }
       });
     });
 
+  // Số câu thoại sẽ mất nếu đọc lại các khung này, tính cả câu đang sửa chưa lưu của khung đang mở
+  const countDialoguesAtRisk = (panelIds: number[]) =>
+    panelIds.reduce((sum, id) => {
+      const saved = dialogueCountByPanel.get(id) || 0;
+      const draft = id === selectedPanelId && isDirty ? localDialogues.length : 0;
+      return sum + Math.max(saved, draft);
+    }, 0);
+
   // Xóa khung tranh thừa
   // (Nút xoá đã có Popconfirm cảnh báo mất câu thoại trong SortableDialoguePanelItem)
   const handleDeletePanel = async (panelId: number, panelIndex: number) => {
@@ -155,9 +180,9 @@ export const ChapterDialoguesTab: React.FC<Props> = ({ chapter, pages, canEdit }
   };
 
   const handleRescanPage = async (pageId: number, pageNumber: number) => {
-    const count = panels
-      .filter((p) => p.chapter_page_id === pageId)
-      .reduce((sum, p) => sum + (dialogueCountByPanel.get(p.id) || 0), 0);
+    const count = countDialoguesAtRisk(
+      panels.filter((p) => p.chapter_page_id === pageId).map((p) => p.id),
+    );
     const ok = await confirmDialogueLoss(
       count,
       `Quét lại Trang ${pageNumber} sẽ ghi đè ${count} câu thoại`,
@@ -176,6 +201,12 @@ export const ChapterDialoguesTab: React.FC<Props> = ({ chapter, pages, canEdit }
         },
       });
       message.success({ content: `Đã xác định lại khung và quét chữ Trang ${pageNumber} thành công!`, key: "rescan-op" });
+      // Khung cũ của trang đã bị thay: bỏ phần đang sửa dở của khung thuộc trang này
+      if (panels.some((p) => p.id === selectedPanelIdRef.current && p.chapter_page_id === pageId)) {
+        isDirtyRef.current = false;
+        setIsDirty(false);
+        setSelectedPanelId(null);
+      }
       refetchPanels();
       refetchChapterDialogues();
     } catch (err: unknown) {
@@ -187,7 +218,8 @@ export const ChapterDialoguesTab: React.FC<Props> = ({ chapter, pages, canEdit }
   };
 
   const handleRescanPanel = async (panelId: number, panelIndex: number) => {
-    const count = dialogueCountByPanel.get(panelId) || 0;
+    if (!(await confirmLeavePanel(panelId))) return;
+    const count = countDialoguesAtRisk([panelId]);
     const ok = await confirmDialogueLoss(
       count,
       `Quét lại Khung #${panelIndex} sẽ ghi đè ${count} câu thoại`,
@@ -207,7 +239,9 @@ export const ChapterDialoguesTab: React.FC<Props> = ({ chapter, pages, canEdit }
         },
       });
       message.success({ content: `Đã quét lại chữ Khung #${panelIndex} thành công!`, key: "rescan-op" });
-      if (newDialogues && Array.isArray(newDialogues)) {
+      if (selectedPanelIdRef.current === panelId && Array.isArray(newDialogues)) {
+        isDirtyRef.current = false;
+        setIsDirty(false);
         setLocalDialogues(
           newDialogues.map((d) => ({
             id: d.id,
@@ -264,13 +298,15 @@ export const ChapterDialoguesTab: React.FC<Props> = ({ chapter, pages, canEdit }
 
   // Tự động chọn panel đầu tiên khi danh sách panels tải xong
   useEffect(() => {
-    if (localGroups.length > 0 && selectedPanelId === null) {
+    // Khung đang chọn đã bị thay (cắt / quét lại): chọn lại khung đầu
+    const exists = panels.some((p) => p.id === selectedPanelId);
+    if (localGroups.length > 0 && !exists) {
       const firstPanel = localGroups[0].panels[0];
       if (firstPanel) {
         setSelectedPanelId(firstPanel.id);
       }
     }
-  }, [localGroups, selectedPanelId]);
+  }, [localGroups, panels, selectedPanelId]);
 
   // Sensor hỗ trợ kéo thả dnd-kit
   const sensors = useSensors(
@@ -351,7 +387,38 @@ export const ChapterDialoguesTab: React.FC<Props> = ({ chapter, pages, canEdit }
 
   // Danh sách thoại đang sửa cục bộ của Panel được chọn
   const [localDialogues, setLocalDialogues] = useState<PanelDialogueItem[]>([]);
+  const localDialoguesRef = useRef(localDialogues);
+  localDialoguesRef.current = localDialogues;
   const [isDirty, setIsDirty] = useState(false);
+  const isDirtyRef = useRef(false);
+  isDirtyRef.current = isDirty;
+  const selectedPanelIdRef = useRef(selectedPanelId);
+  selectedPanelIdRef.current = selectedPanelId;
+  const syncedPanelIdRef = useRef<number | null>(null);
+
+  // Còn thay đổi chưa lưu: trình duyệt hỏi lại trước khi đóng tab / F5
+  useEffect(() => {
+    if (!isDirty) return;
+    const warn = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = "";
+    };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [isDirty]);
+
+  // Chuyển khung khi đang sửa dở: hỏi trước, vì phần chưa lưu sẽ mất
+  const confirmLeavePanel = async (panelId: number) =>
+    panelId === selectedPanelId ||
+    !isDirty ||
+    confirmDialogueLoss(
+      1,
+      "Lời thoại của khung đang mở chưa lưu",
+      "Chuyển sang khung khác sẽ bỏ các thay đổi chưa lưu. Tiếp tục?",
+    );
+  const handleSelectPanel = async (panelId: number) => {
+    if (await confirmLeavePanel(panelId)) setSelectedPanelId(panelId);
+  };
 
   // Bản đồ thoại theo panel để lấy tức thì từ RAM (0ms) mà không phải đợi request mạng
   const dialoguesByPanelId = useMemo(() => {
@@ -366,6 +433,9 @@ export const ChapterDialoguesTab: React.FC<Props> = ({ chapter, pages, canEdit }
 
   // Đồng bộ dữ liệu vào local state (lấy tức thì từ in-memory cache)
   useEffect(() => {
+    // Cùng khung + đang sửa dở: không ghi đè (dữ liệu tải lại vì khung khác đổi, mạng có lại...)
+    if (syncedPanelIdRef.current === selectedPanelId && isDirtyRef.current) return;
+    syncedPanelIdRef.current = selectedPanelId;
     if (!selectedPanelId) {
       setLocalDialogues([]);
       setIsDirty(false);
@@ -405,13 +475,21 @@ export const ChapterDialoguesTab: React.FC<Props> = ({ chapter, pages, canEdit }
   const task = useTaskProgress(
     activeTaskId,
     (done) => {
-      const failed: unknown[] = done?.result?.failed_panels ?? [];
+      const failed: { id: number }[] = done?.result?.failed_panels ?? [];
       if (failed.length > 0) {
         message.warning(
           `Nhận diện xong, nhưng có ${failed.length} khung lỗi sau 3 lần thử. Bấm "Đọc lại các khung lỗi".`,
         );
       } else {
         message.success("Nhận diện lời thoại & OCR hoàn tất!");
+      }
+      // Khung đang mở vừa được đọc lại: hiện kết quả mới thay cho phần sửa dở. Khung không nằm
+      // trong lần chạy (đọc lại khung lỗi) hoặc OCR lỗi thì DB không đổi: giữ phần đang sửa.
+      const openId = selectedPanelIdRef.current;
+      const inRun = runPanelIds.length === 0 || runPanelIds.some((id) => id === openId);
+      if (inRun && !failed.some((p) => p.id === openId)) {
+        isDirtyRef.current = false;
+        setIsDirty(false);
       }
       refetchChapterDialogues();
       refetchPanels();
@@ -420,15 +498,21 @@ export const ChapterDialoguesTab: React.FC<Props> = ({ chapter, pages, canEdit }
     (errorText) => {
       message.error(`Nhận diện lời thoại thất bại: ${errorText.split("\n")[0]}`);
       setActiveTaskId(null);
+      // Có thể hệ thống vừa tự chạy lại: hỏi lại task mới nhất để theo dõi tiếp
+      queryClient.invalidateQueries({ queryKey: ["chapters", chapter.id, "tasks"] });
     },
   );
+
+  // Tải lại trang khi đang OCR: theo dõi tiếp (thanh tiến độ + kết quả từng khung)
+  const lastOcrQuery = useLastChapterTask(chapter.id, "ai.extract_dialogues");
+  useResumeRunningTask(lastOcrQuery, activeTaskId, setActiveTaskId);
 
   // Khung OCR lỗi (sau 3 lần thử) -> cho đọc lại riêng các khung này
   const failedPanels = useMemo(() => panels.filter((p) => p.ocr_status === "error"), [panels]);
 
   const handleRetryFailedPanels = async () => {
     const ids = failedPanels.map((p) => p.id);
-    const count = ids.reduce((sum, id) => sum + (dialogueCountByPanel.get(id) || 0), 0);
+    const count = countDialoguesAtRisk(ids);
     const ok = await confirmDialogueLoss(
       count,
       `Đọc lại ${ids.length} khung lỗi sẽ ghi đè ${count} câu thoại`,
@@ -436,6 +520,7 @@ export const ChapterDialoguesTab: React.FC<Props> = ({ chapter, pages, canEdit }
     );
     if (!ok) return;
     try {
+      setRunPanelIds(ids);
       const res = await extractMutation.mutateAsync({
         ocr_engine: ocrEngine,
         detect_sfx: detectSfx,
@@ -462,6 +547,7 @@ export const ChapterDialoguesTab: React.FC<Props> = ({ chapter, pages, canEdit }
 
   const handleStartExtraction = async () => {
     try {
+      setRunPanelIds(panels.map((p) => p.id));
       const res = await extractMutation.mutateAsync({
         ocr_engine: ocrEngine,
         detect_sfx: detectSfx,
@@ -480,6 +566,9 @@ export const ChapterDialoguesTab: React.FC<Props> = ({ chapter, pages, canEdit }
     try {
       const saved = await updateDialoguesMutation.mutateAsync(localDialogues);
       message.success("Đã lưu lời thoại cho Panel!");
+      if (selectedPanelIdRef.current !== selectedPanelId) return; // đã chuyển sang khung khác
+      if (localDialoguesRef.current !== localDialogues) return; // sửa tiếp lúc chờ lưu: giữ, vẫn chưa lưu
+      isDirtyRef.current = false;
       setIsDirty(false);
       if (saved && Array.isArray(saved)) {
         setLocalDialogues(
@@ -539,20 +628,25 @@ export const ChapterDialoguesTab: React.FC<Props> = ({ chapter, pages, canEdit }
           apply_glossary: applyGlossary,
         });
 
+        if (selectedPanelIdRef.current !== selectedPanelId) return; // đã chuyển sang khung khác
         if (res.text) {
-          setLocalDialogues((prev) => {
-            const copy = [...prev];
-            if (copy[newIdx]) {
-              copy[newIdx] = {
-                ...copy[newIdx],
-                clean_text: res.text,
-                source_text: res.text,
-                ocr_confidence: res.confidence,
-                ocr_engine: res.ocr_engine,
-              };
-            }
-            return copy;
-          });
+          // Tìm theo toạ độ, không theo số thứ tự: có thể đã xoá / đổi chỗ câu khác trong lúc chờ
+          setLocalDialogues((prev) =>
+            prev.map((d) =>
+              d.bbox_x === box.bbox_x &&
+              d.bbox_y === box.bbox_y &&
+              d.bbox_width === box.bbox_width &&
+              d.bbox_height === box.bbox_height
+                ? {
+                    ...d,
+                    clean_text: res.text,
+                    source_text: res.text,
+                    ocr_confidence: res.confidence,
+                    ocr_engine: res.ocr_engine,
+                  }
+                : d,
+            ),
+          );
           message.success({
             content: `Đã nhận diện: "${res.text.slice(0, 30)}${res.text.length > 30 ? "..." : ""}"`,
             key: "ocr-box",
@@ -560,8 +654,11 @@ export const ChapterDialoguesTab: React.FC<Props> = ({ chapter, pages, canEdit }
         } else {
           message.info({ content: `Đã vẽ bong bóng #${nextOrder} (không thấy chữ trong vùng này)`, key: "ocr-box" });
         }
-      } catch {
-        // Bỏ qua nếu có lỗi
+      } catch (err) {
+        message.error({
+          content: `Đã vẽ bong bóng nhưng chưa quét được chữ: ${errorMessage(err)}`,
+          key: "ocr-box",
+        });
       } finally {
         setOcrRunningIndex(null);
       }
@@ -584,15 +681,27 @@ export const ChapterDialoguesTab: React.FC<Props> = ({ chapter, pages, canEdit }
         apply_glossary: applyGlossary,
       });
 
-      const updated = [...localDialogues];
-      updated[index] = {
-        ...updated[index],
-        clean_text: res.text || updated[index].clean_text,
-        source_text: res.text || updated[index].source_text,
-        ocr_confidence: res.confidence,
-        ocr_engine: res.ocr_engine,
-      };
-      setLocalDialogues(updated);
+      // Đã chuyển sang khung khác: bỏ kết quả, không ghi nhầm lời thoại của khung cũ vào khung mới
+      if (selectedPanelIdRef.current !== selectedPanelId) return;
+      // Dùng danh sách mới nhất: người dùng có thể đã sửa / xoá câu khác trong lúc chờ
+      const target = (d: PanelDialogueItem) =>
+        d.bbox_x === item.bbox_x &&
+        d.bbox_y === item.bbox_y &&
+        d.bbox_width === item.bbox_width &&
+        d.bbox_height === item.bbox_height;
+      setLocalDialogues((prev) =>
+        prev.map((d) =>
+          target(d)
+            ? {
+                ...d,
+                clean_text: res.text || d.clean_text,
+                source_text: res.text || d.source_text,
+                ocr_confidence: res.confidence,
+                ocr_engine: res.ocr_engine,
+              }
+            : d,
+        ),
+      );
       setIsDirty(true);
       if (res.text) {
         message.success({
@@ -681,8 +790,42 @@ export const ChapterDialoguesTab: React.FC<Props> = ({ chapter, pages, canEdit }
     extractMutation.isPending ||
     Boolean(activeTaskId && task && task.status !== "error" && task.status !== "completed");
 
+  // Kết quả từng khung gửi kèm tiến độ khi đang OCR cả chapter (bản xem trước, chưa lưu DB)
+  const liveResult = isExtracting && task?.result?.live ? task.result : null;
+  const liveByPanel = useMemo(() => {
+    const map = new Map<number, LivePanelResult | "waiting">();
+    if (!isExtracting || !activeTaskId) return map;
+    const ids: number[] = liveResult?.run_panel_ids ?? runPanelIds;
+    for (const id of ids) map.set(id, "waiting");
+    for (const p of (liveResult?.panels ?? []) as LivePanelResult[]) map.set(p.panel_id, p);
+    return map;
+  }, [isExtracting, activeTaskId, liveResult, runPanelIds]);
+  const selectedLive = activePanel ? liveByPanel.get(activePanel.id) : undefined;
+  const previewDialogues: PanelDialogueItem[] =
+    selectedLive && selectedLive !== "waiting" && selectedLive.status === "ok" ? (selectedLive.dialogues ?? []) : [];
+
+  const dirty = hasPanelOrderChanged || isDirty;
+  useEffect(() => onDirtyChange?.(dirty), [dirty, onDirtyChange]);
+
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+      {loadError && (
+        <Alert
+          type="error"
+          showIcon
+          message={`Chưa tải đủ khung tranh và lời thoại. ${errorMessage(loadError)}`}
+          action={
+            <Button
+              onClick={() => {
+                void refetchPanels();
+                void refetchChapterDialogues();
+              }}
+            >
+              Thử lại
+            </Button>
+          }
+        />
+      )}
       {/* 1. Header Toolbar */}
       <Card
         bordered
@@ -938,12 +1081,13 @@ export const ChapterDialoguesTab: React.FC<Props> = ({ chapter, pages, canEdit }
                             canEdit={canEdit}
                             index={idx}
                             totalInPage={pagePanels.length}
-                            onSelect={() => setSelectedPanelId(panel.id)}
+                            onSelect={() => void handleSelectPanel(panel.id)}
                             onMoveUp={() => handleMovePanel(page.id, idx, idx - 1)}
                             onMoveDown={() => handleMovePanel(page.id, idx, idx + 1)}
                             onRescanPanel={() => handleRescanPanel(panel.id, panel.panel_index_in_page)}
                             isRescanning={rescanningPanelId === panel.id}
                             onDeletePanel={() => handleDeletePanel(panel.id, panel.panel_index_in_page)}
+                            liveStatus={liveByPanel.get(panel.id)}
                           />
                         ))}
                       </SortableContext>
@@ -960,13 +1104,13 @@ export const ChapterDialoguesTab: React.FC<Props> = ({ chapter, pages, canEdit }
           {activePanel ? (
             <DialogueCanvasViewer
               imageUrl={activePanel.image_url ?? ""}
-              dialogues={localDialogues}
+              dialogues={selectedLive ? previewDialogues : localDialogues}
               selectedIndex={selectedDialogueIndex}
               onSelectIndex={setSelectedDialogueIndex}
               onAddDialogue={handleAddBox}
               onUpdateDialogue={handleUpdateDialogueItem}
               onDeleteDialogue={handleDeleteDialogueItem}
-              canEdit={canEdit}
+              canEdit={canEdit && !selectedLive}
               onRescanPanel={() => handleRescanPanel(activePanel.id, activePanel.panel_index_in_page)}
               isRescanningPanel={activePanel ? rescanningPanelId === activePanel.id : false}
               onRescanPage={activePage ? () => handleRescanPage(activePage.id, activePage.page_number) : undefined}
@@ -995,6 +1139,17 @@ export const ChapterDialoguesTab: React.FC<Props> = ({ chapter, pages, canEdit }
         </div>
 
         {/* CỘT 3: Danh sách Lời thoại (Dialogue Editor) */}
+        {selectedLive ? (
+          // Đang OCR cả chapter: xem câu vừa đọc của khung (chỉ xem, chưa lưu)
+          <DialogueLivePreview
+            title={
+              activePage
+                ? `Trang ${activePage.page_number} · Khung #${activePanel?.panel_index_in_page}`
+                : "Khung đang chọn"
+            }
+            live={selectedLive === "waiting" ? null : selectedLive}
+          />
+        ) : (
         <div
           style={{
             background: "var(--crt-surface)",
@@ -1147,6 +1302,7 @@ export const ChapterDialoguesTab: React.FC<Props> = ({ chapter, pages, canEdit }
             )}
           </div>
         </div>
+        )}
       </div>
 
       {/* 3. Modal cấu hình nhận diện OCR */}
@@ -1154,6 +1310,7 @@ export const ChapterDialoguesTab: React.FC<Props> = ({ chapter, pages, canEdit }
         open={isExtractModalOpen}
         onCancel={() => setIsExtractModalOpen(false)}
         onOk={handleStartExtraction}
+        confirmLoading={extractMutation.isPending}
         okText="Bắt đầu nhận diện"
         cancelText="Hủy"
         title={

@@ -1,6 +1,8 @@
 import {
   AppShell,
   FolderIcon,
+  HardDriveIcon,
+  ScriptIcon,
   UserMenu,
   UsersIcon,
   useAuth,
@@ -21,10 +23,18 @@ export function MainLayout() {
   if (user && (user.system_role === "admin" || user.system_role === "root")) {
     menu.push({ key: "/users", label: "Quản lý user", icon: <UsersIcon /> });
   }
+  if (user?.system_role === "admin") {
+    menu.push({ key: "/storage", label: "Kho lưu trữ", icon: <HardDriveIcon /> });
+    menu.push({ key: "/audit-logs", label: "Nhật ký hoạt động", icon: <ScriptIcon /> });
+  }
 
   let selected = "/projects";
   if (pathname.startsWith("/users")) {
     selected = "/users";
+  } else if (pathname.startsWith("/storage")) {
+    selected = "/storage";
+  } else if (pathname.startsWith("/audit-logs")) {
+    selected = "/audit-logs";
   }
 
   return (
@@ -34,7 +44,6 @@ export function MainLayout() {
       selectedKey={selected}
       onNavigate={(key) => navigate(key)}
       sidebarUser={(collapsed) => <UserMenu collapsed={collapsed} />}
-      footer="M01 · M02 · Nền tảng & Dự án"
       pageKey={pathname}
     >
       <ConnectionBanner />

@@ -22,7 +22,7 @@ import {
 } from "@dnd-kit/sortable";
 import {
   Alert,
-  Breadcrumb,
+  App,
   Button,
   Card,
   Col,
@@ -38,9 +38,10 @@ import {
 } from "antd";
 import type { UploadFile } from "antd/es/upload/interface";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 
 import { useProject } from "../../projects/hooks/useProjects";
+import { uploadProgressText } from "../api/chapterApi";
 import { ChapterDialoguesTab } from "../components/ChapterDialoguesTab";
 import { ChapterPanelsTab } from "../components/ChapterPanelsTab";
 import { SortablePageThumbnailCard } from "../components/SortablePageThumbnailCard";
@@ -55,6 +56,9 @@ import {
 import { CHAPTER_STATUS_CONFIG, type ChapterPage } from "../types";
 
 const { Dragger } = Upload;
+
+// Mảng rỗng cố định: `?? []` tạo mảng mới mỗi lần render làm useEffect bên dưới chạy lặp vô hạn
+const NO_PAGES: ChapterPage[] = [];
 
 export function ChapterPagesPage() {
   const { projectId: pIdStr, chapterId: cIdStr } = useParams<{
@@ -73,7 +77,7 @@ export function ChapterPagesPage() {
 
   const project = projectQuery.data;
   const chapter = chapterQuery.data;
-  const originalPages = pagesQuery.data ?? [];
+  const originalPages = pagesQuery.data ?? NO_PAGES;
 
   // Quản lý Tab qua URL query param (?tab=panels)
   const [searchParams, setSearchParams] = useSearchParams();
@@ -120,8 +124,17 @@ export function ChapterPagesPage() {
 
   const [uploading, setUploading] = useState(false);
   const [uploadPercent, setUploadPercent] = useState(0);
+  const [uploadStatus, setUploadStatus] = useState("");
 
-  const canEdit = useMemo(() => {
+  // Mặc định chỉ xem, bấm "Sửa" mới hiện công cụ chỉnh sửa
+  const [editMode, setEditMode] = useState(false);
+  const [panelsDirty, setPanelsDirty] = useState(false);
+  const [dialoguesDirty, setDialoguesDirty] = useState(false);
+  // Đổi số này để dựng lại các tab con khi bỏ thay đổi chưa lưu
+  const [resetKey, setResetKey] = useState(0);
+  const { modal } = App.useApp();
+
+  const hasPermission = useMemo(() => {
     if (!actor || !project) return false;
     return (
       actor.system_role === "admin" ||
@@ -130,6 +143,33 @@ export function ChapterPagesPage() {
       project.my_role === "member"
     );
   }, [actor, project]);
+  const canEdit = hasPermission && editMode;
+
+  const leaveEditMode = () => {
+    const titleDirty = editingTitle !== (chapter?.title || "");
+    const exit = () => {
+      setEditMode(false);
+      setIsEditingTitle(false);
+    };
+    if (!hasOrderChanged && !titleDirty && !panelsDirty && !dialoguesDirty) {
+      exit();
+      return;
+    }
+    modal.confirm({
+      title: "Bỏ thay đổi chưa lưu?",
+      content: "Bạn có thay đổi chưa lưu. Thoát chế độ sửa thì các thay đổi này sẽ mất.",
+      okText: "Bỏ thay đổi",
+      cancelText: "Sửa tiếp",
+      okButtonProps: { danger: true },
+      onOk: () => {
+        setLocalPages(originalPages);
+        setHasOrderChanged(false);
+        setEditingTitle(chapter?.title || "");
+        setResetKey((k) => k + 1);
+        exit();
+      },
+    });
+  };
 
   // Cấu hình cảm biến DND
   const sensors = useSensors(
@@ -171,7 +211,10 @@ export function ChapterPagesPage() {
 
   const handleUpdateTitle = async () => {
     try {
-      await updateChapterMutation.mutateAsync({ title: editingTitle.trim() || null });
+      await updateChapterMutation.mutateAsync({
+        // Xoá trắng tiêu đề phải gửi chuỗi rỗng: Main coi null là "không đổi"
+        title: editingTitle.trim() || (chapter?.title ? "" : null),
+      });
       message.success("Đã cập nhật tiêu đề chapter");
       setIsEditingTitle(false);
     } catch (err) {
@@ -206,19 +249,26 @@ export function ChapterPagesPage() {
     if (!filesToUpload.length) return;
 
     setUploading(true);
-    setUploadPercent(30);
+    setUploadPercent(0);
+    setUploadStatus(`Chuẩn bị tải lên ${filesToUpload.length} trang...`);
 
     try {
-      setUploadPercent(60);
-      await uploadImagesMutation.mutateAsync(filesToUpload);
-      setUploadPercent(100);
+      await uploadImagesMutation.mutateAsync({
+        files: filesToUpload,
+        onProgress: (p) => {
+          setUploadPercent(p.percent);
+          setUploadStatus(uploadProgressText(p));
+        },
+      });
       message.success(`Đã tải lên thành công ${filesToUpload.length} trang ảnh`);
-      pagesQuery.refetch();
     } catch (err) {
       message.error(errorMessage(err));
     } finally {
+      // Cả khi lỗi giữa chừng: các lượt trước đã lưu -> tải lại danh sách trang
+      pagesQuery.refetch();
       setUploading(false);
       setUploadPercent(0);
+      setUploadStatus("");
     }
   };
 
@@ -269,15 +319,6 @@ export function ChapterPagesPage() {
 
   return (
     <div style={{ paddingBottom: 40 }}>
-      <Breadcrumb
-        style={{ marginBottom: 16 }}
-        items={[
-          { title: <Link to="/projects">Dự án</Link> },
-          { title: <Link to={`/projects/${projectId}`}>{project.name}</Link> },
-          { title: `Chapter ${chapter.chapter_number}` },
-        ]}
-      />
-
       {/* Header chính */}
       <div
         style={{
@@ -312,8 +353,16 @@ export function ChapterPagesPage() {
           <Tag color={statusConf.color}>{statusConf.label}</Tag>
         </div>
 
+        {hasPermission && !editMode && (
+          <Button type="primary" onClick={() => setEditMode(true)}>
+            Sửa
+          </Button>
+        )}
+
         {canEdit && (
           <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
+            <Button onClick={leaveEditMode}>Xong</Button>
+
             {hasOrderChanged && (
               <Button
                 type="primary"
@@ -355,7 +404,7 @@ export function ChapterPagesPage() {
             type="info"
             message={
               <div>
-                <span style={{ fontWeight: 600 }}>Đang tải lên và kiểm tra tính toàn vẹn ảnh...</span>
+                <span style={{ fontWeight: 600 }}>{uploadStatus}</span>
                 <Progress percent={uploadPercent} status="active" strokeColor="#52c41a" style={{ marginTop: 8 }} />
               </div>
             }
@@ -432,10 +481,11 @@ export function ChapterPagesPage() {
                               setEditingTitle(e.target.value);
                               setIsEditingTitle(true);
                             }}
-                            placeholder="Hãy nhập nội dung"
+                            disabled={!canEdit}
+                            placeholder={canEdit ? "Hãy nhập nội dung" : "Chưa có tiêu đề"}
                             style={{ height: 40, borderRadius: 8 }}
                           />
-                          {isEditingTitle && (
+                          {canEdit && isEditingTitle && (
                             <Button
                               type="primary"
                               onClick={handleUpdateTitle}
@@ -524,7 +574,7 @@ export function ChapterPagesPage() {
                     title={
                       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
                         <span style={{ fontSize: 16, fontWeight: 600 }}>
-                          Sắp xếp thứ tự trang (kéo thả)
+                          {canEdit ? "Sắp xếp thứ tự trang (kéo thả)" : "Danh sách trang"}
                         </span>
                         <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
                           {hasOrderChanged && (
@@ -558,6 +608,13 @@ export function ChapterPagesPage() {
                       <div style={{ textAlign: "center", padding: "60px 0" }}>
                         <Spin tip="Đang tải danh sách trang..." />
                       </div>
+                    ) : pagesQuery.isError && !pagesQuery.data ? (
+                      <Alert
+                        type="error"
+                        showIcon
+                        message={errorMessage(pagesQuery.error)}
+                        action={<Button onClick={() => void pagesQuery.refetch()}>Thử lại</Button>}
+                      />
                     ) : localPages.length === 0 ? (
                       <div
                         style={{
@@ -573,7 +630,7 @@ export function ChapterPagesPage() {
                           Chưa có ảnh nào được thêm
                         </div>
                         <div style={{ fontSize: 13, marginTop: 6, opacity: 0.7 }}>
-                          Kéo thả ảnh vào vùng bên trái để bắt đầu
+                          {canEdit ? "Kéo thả ảnh vào vùng bên trái để bắt đầu" : ""}
                         </div>
                       </div>
                     ) : (
@@ -616,9 +673,11 @@ export function ChapterPagesPage() {
             label: "2. Cắt khung tranh (Module 05)",
             children: (
               <ChapterPanelsTab
+                key={resetKey}
                 chapter={chapter}
                 pages={originalPages}
                 canEdit={canEdit}
+                onDirtyChange={setPanelsDirty}
               />
             ),
           },
@@ -627,9 +686,11 @@ export function ChapterPagesPage() {
             label: "3. Nhận diện Lời thoại & OCR (Module 06)",
             children: (
               <ChapterDialoguesTab
+                key={resetKey}
                 chapter={chapter}
                 pages={originalPages}
                 canEdit={canEdit}
+                onDirtyChange={setDialoguesDirty}
               />
             ),
           },

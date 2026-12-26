@@ -572,17 +572,6 @@ body {
   align-items: center;
   gap: 16px;
 }
-.crt-page-header__icon {
-  display: grid;
-  place-items: center;
-  width: 50px;
-  height: 50px;
-  border-radius: 15px;
-  background: var(--crt-gradient);
-  color: #fff;
-  box-shadow: 0 12px 32px rgba(255, 46, 126, 0.3);
-  flex: none;
-}
 .crt-page-header h1 {
   font-size: 26px;
   font-weight: 700;

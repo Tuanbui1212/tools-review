@@ -324,6 +324,9 @@ export const PanelCanvasEditor: React.FC<Props> = ({
   // Hệ thống phím tắt bàn phím toàn diện (Undo, Redo, Copy, Cut, Paste, Duplicate, Nudge, Delete, Esc, R, P)
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
+      // Tab khác đang mở (antd giữ component này nhưng ẩn đi): không bắt phím, nếu không Delete /
+      // Ctrl+C ở tab Lời thoại sẽ xoá khung ngầm hoặc chặn sao chép chữ
+      if (!containerRef.current || containerRef.current.offsetParent === null) return;
       if (
         document.activeElement?.tagName === "INPUT" ||
         document.activeElement?.tagName === "TEXTAREA"
@@ -715,7 +718,8 @@ export const PanelCanvasEditor: React.FC<Props> = ({
         pushHistory(sorted);
         setSelectedIndex(null);
         setDrawModeType("none");
-      } else {
+      } else if (boxesRef.current !== history[historyIndex]) {
+        // Chỉ bấm chọn khung, không kéo: không tính là thay đổi
         pushHistory(boxesRef.current);
       }
       setDragMode(null);
@@ -760,6 +764,8 @@ export const PanelCanvasEditor: React.FC<Props> = ({
       message.success("Đã lưu các khung tranh thành công!");
       // Hết thay đổi chưa lưu: danh sách khung mới từ server (có id mới, tải lại sau khi lưu)
       // sẽ được đồng bộ vào canvas.
+      // Đã sửa tiếp (hoặc sang trang khác) trong lúc chờ lưu: giữ phần sửa, vẫn báo chưa lưu.
+      if (boxesRef.current !== boxes) return;
       setHasChanges(false);
       hasChangesRef.current = false;
     } catch (err) {
