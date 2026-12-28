@@ -45,7 +45,11 @@ task_logger = logging.getLogger("crt.task")
 CODE = "BT-04"
 
 # Task ghi đè cả chapter: mỗi chapter chỉ chạy 1 task loại này (giống Main)
-CHAPTER_LOCK_TASK_TYPES = ("ai.extract_panels", "ai.extract_dialogues")
+CHAPTER_LOCK_TASK_TYPES = (
+    "ai.extract_panels",
+    "ai.extract_dialogues",
+    "ai.detect_characters",
+)
 RETRY_CODES = frozenset({"LOST_WORKER", "MESSAGE_LOST"})
 # Kết luận dựa vào việc hỏi hàng đợi: phải thấy 2 lượt liền (worker có thể đang khởi động lại)
 CONFIRM_CODES = frozenset({"NO_WORKER", "MESSAGE_LOST"})

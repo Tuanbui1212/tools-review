@@ -1,0 +1,41 @@
+# Worker Character (M07): nhận diện nhân vật, đoán người nói. Chỉ cần CPU.
+name: crt-worker-character
+
+services:
+  # character_fast_queue: một khung (người dùng đang chờ) | character_queue: cả tư liệu con
+  worker-character:
+    container_name: crt-worker-character
+    restart: unless-stopped
+    # Log console Docker: tối đa 3 file x 10 MB / container (không phình ổ đĩa)
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    build:
+      context: ..
+      dockerfile: worker-character/Dockerfile
+    env_file:
+      - path: .env
+        required: false
+    image: crt-worker-character:latest
+    # Khi dừng / khởi động lại: chờ task đang chạy xong (Celery warm shutdown)
+    stop_grace_period: 2m
+    command: celery -A app.tasks.celery_app worker -Q character_fast_queue,character_queue -c ${CHARACTER_CONCURRENCY:-1} -n worker_character@%h -l info
+    environment:
+      WORKER_NAME: worker-character
+      APP_NAME: Comic Review Worker Character
+      REDIS_URL: redis://${MAIN_HOST:-host.docker.internal}:6379/0
+      # D075: worker tự đọc / ghi PostgreSQL + Google Drive (không qua API Main)
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-crt}:${POSTGRES_PASSWORD:-crt}@${MAIN_HOST:-host.docker.internal}:5432/${POSTGRES_DB:-crt}
+      STORAGE_BACKEND: ${STORAGE_BACKEND:-google_drive}
+      LOG_DIR: /srv/worker-character/logs
+      LOG_PREFIX: worker-character
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      LOG_RETENTION_DAYS: ${LOG_RETENTION_DAYS:-14}
+    volumes:
+      - ./app:/srv/worker-character/app
+      - ../shared/crt_shared:/srv/shared/crt_shared
+      - ./logs:/srv/worker-character/logs
+    extra_hosts:
+      - "host.docker.internal:host-gateway"

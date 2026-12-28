@@ -33,6 +33,7 @@ CODE = "BT-02"
 # Thứ tự xoá: bảng con trước. tests/test_bt02_purge.py dò mọi khoá ngoại trong DB: thêm bảng mới
 # trỏ tới projects / chapters mà quên thêm vào đây thì test báo lỗi.
 CHAPTER_TABLES = (
+    "character_appearances",
     "pipeline_tasks",
     "panel_dialogues",
     "chapter_panels",
@@ -44,6 +45,7 @@ PROJECT_TABLES = (
     "pipeline_tasks",
     "material_files",
     "project_glossaries",
+    "characters",
     "project_invitations",
     "project_members",
 )

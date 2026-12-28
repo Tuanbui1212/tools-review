@@ -22,6 +22,7 @@ const TARGET_TYPES: Record<string, string> = {
   panel: "Khung tranh",
   dialogue: "Lời thoại",
   glossary: "Từ điển",
+  character: "Nhân vật",
   task: "Tác vụ",
   storage: "Kho lưu trữ",
 };

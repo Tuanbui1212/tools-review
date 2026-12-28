@@ -125,6 +125,7 @@ class Env:
             " VALUES (:p, 'a', 'b', 'general')",
             p=pid,
         )
+        self.run("INSERT INTO characters (project_id, name) VALUES (:p, 'Nhân vật 1')", p=pid)
         return pid
 
     def chapter(self, project_id: int, number: int = 1) -> dict[str, Any]:
@@ -163,6 +164,26 @@ class Env:
             c=cid,
             g=page_id,
             n=panel_id,
+        )
+        # Nhân vật và lần xuất hiện trỏ vòng vào nhau (ảnh đại diện), câu thoại trỏ tới người nói
+        seen = self.scalar(
+            "INSERT INTO character_appearances (chapter_id, chapter_panel_id, character_id,"
+            " bbox_x, bbox_y, bbox_width, bbox_height)"
+            " SELECT :c, :n, id, 0, 0, 5, 5 FROM characters WHERE project_id = :p RETURNING id",
+            c=cid,
+            n=panel_id,
+            p=project_id,
+        )
+        self.run(
+            "UPDATE characters SET avatar_appearance_id = :a WHERE project_id = :p",
+            a=seen,
+            p=project_id,
+        )
+        self.run(
+            "UPDATE panel_dialogues SET speaker_character_id ="
+            " (SELECT id FROM characters WHERE project_id = :p) WHERE chapter_id = :c",
+            p=project_id,
+            c=cid,
         )
         self.task(project_id, cid, f"done-{cid}", status="completed")
         self.run(

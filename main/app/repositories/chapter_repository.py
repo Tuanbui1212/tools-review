@@ -1,10 +1,11 @@
 from collections.abc import Sequence
 from datetime import UTC, datetime
 
-from sqlalchemy import Row, func, select
+from sqlalchemy import Row, exists, func, select
 
 from app.models.chapter import Chapter
 from app.models.chapter_panel import ChapterPanel
+from app.models.character import CharacterAppearance
 from app.models.panel_dialogue import PanelDialogue
 from app.models.pipeline_task import PipelineTask
 from app.models.user import User
@@ -71,6 +72,8 @@ class ChapterRepository(BaseRepository[Chapter]):
                 func.count().label("panel_count"),
                 func.count().filter(ChapterPanel.ocr_status == "ok").label("ocr_done"),
                 func.count(ChapterPanel.ocr_status).label("ocr_tried"),
+                func.count().filter(ChapterPanel.character_status == "ok").label("character_done"),
+                func.count(ChapterPanel.character_status).label("character_tried"),
             )
             .where(ChapterPanel.chapter_id.in_(children))
             .group_by(ChapterPanel.chapter_id)
@@ -81,6 +84,9 @@ class ChapterRepository(BaseRepository[Chapter]):
             .where(PanelDialogue.chapter_id == Chapter.id)
             .correlate(Chapter)
             .scalar_subquery()
+        )
+        has_appearances = (
+            exists().where(CharacterAppearance.chapter_id == Chapter.id).correlate(Chapter)
         )
         last_task = (
             select(PipelineTask.task_type + "|" + PipelineTask.status)
@@ -100,6 +106,9 @@ class ChapterRepository(BaseRepository[Chapter]):
                 func.coalesce(panels.c.panel_count, 0).label("panel_count"),
                 func.coalesce(panels.c.ocr_done, 0).label("ocr_done"),
                 func.coalesce(panels.c.ocr_tried, 0).label("ocr_tried"),
+                func.coalesce(panels.c.character_done, 0).label("character_done"),
+                func.coalesce(panels.c.character_tried, 0).label("character_tried"),
+                has_appearances.label("has_appearances"),
                 dialogues.label("dialogue_count"),
                 last_task.label("last_task"),
             )

@@ -1,6 +1,7 @@
 # Bộ nhớ project: nhân vật, glossary
 
 > Trạng thái: **DRAFT**
+> Bản sẽ làm nằm ở [đặc tả Module 07](../../03-modules/module-07-nhan-dien-nhan-vat-va-gan-thoai.md) mục 6, khác bản dưới đây ở vài chỗ (có ghi lý do).
 
 ## `characters`
 

@@ -36,6 +36,7 @@ tools/
 ├── main/      Main: API (FastAPI) + PostgreSQL + Redis      → chạy bằng Docker
 ├── worker-panel/ Worker Panel: cắt khung tranh M05 (Celery, CPU)      → chạy bằng Docker
 ├── worker-ocr/   Worker OCR: nhận diện lời thoại M06 (Celery, GPU)   → chạy bằng Docker
+├── worker-character/ Worker Character: nhân vật, người nói M07 (Celery, CPU) → chạy bằng Docker
 ├── worker-io/    Worker IO: xử lý file (Celery)                       → chạy bằng Docker
 ├── worker-media/ Worker Media: dựng video (Celery)                    → chạy bằng Docker
 ├── batch/     Batch (project riêng): BT-01 dung lượng, BT-02 xoá vật lý, BT-03 dọn nhật ký, BT-04 task kẹt
@@ -115,7 +116,7 @@ Mở http://localhost:3000, đăng nhập bằng `admin` / `password` (hoặc t�
 
 **Liên kết Google Drive (nơi lưu ảnh):** đăng nhập bằng tài khoản admin, mở menu **Kho lưu trữ**, bấm **Liên kết Google Drive**. Làm trên trình duyệt của máy đang chạy Main. `main/.env` cần có sẵn `GOOGLE_DRIVE_CLIENT_ID` và `GOOGLE_DRIVE_CLIENT_SECRET`; worker và batch tự dùng chung liên kết này (cần cùng client ID / secret trong `.env` của chúng). Khi trang báo "Hết hạn đăng nhập" thì bấm **Liên kết lại**.
 
-### Bước 3 — Worker cắt khung + Worker OCR (bắt buộc cho M05, M06)
+### Bước 3 — Worker cắt khung, OCR, nhân vật (bắt buộc cho M05, M06, M07)
 
 ```powershell
 cd worker-panel
@@ -123,12 +124,16 @@ docker compose up -d --build     # cắt khung tranh (M05), chỉ cần CPU, ima
 
 cd ..\worker-ocr
 docker compose up -d --build     # OCR lời thoại (M06), cần GPU, image ~10 GB (lần build đầu khá lâu)
+
+cd ..\worker-character
+docker compose up -d --build     # nhân vật, người nói (M07), chỉ cần CPU, image ~2,4 GB
 ```
 
 | Folder | Service Celery | Hàng đợi | Process | Việc |
 |---|---|---|---|---|
 | `worker-panel/` | `crt-worker-panel` | `panel_queue`, `panel_fast_queue` | `PANEL_CONCURRENCY` (mặc định 1) | Cắt khung cả chapter, cắt lại 1 trang |
 | `worker-ocr/` | `crt-worker-ocr` | `ocr_fast_queue`, `ocr_queue` | `OCR_CONCURRENCY` (mặc định 1) | OCR cả chapter, OCR vùng khoanh tay, đọc lại 1 khung / 1 trang |
+| `worker-character/` | `crt-worker-character` | `character_fast_queue`, `character_queue` | `CHARACTER_CONCURRENCY` (mặc định 1) | Nhận diện nhân vật cả tư liệu con, nhận diện lại 1 khung |
 
 - Số process chỉnh trong `.env` của từng worker (D078), rồi `docker compose up -d`. Mỗi process
   chạy 1 task; worker-panel không nên vượt số nhân CPU; worker-ocr mỗi process nạp riêng 1 bộ
@@ -138,7 +143,7 @@ docker compose up -d --build     # OCR lời thoại (M06), cần GPU, image ~10
 - Main **chỉ gửi ID** (task, chapter, trang, khung) qua Redis. Worker **tự** đọc / ghi PostgreSQL
   (đường dẫn ảnh, panel, lời thoại, tiến độ task) và **tự** tải / lưu ảnh trên Google Drive (D075),
   không gọi API Main. Code dùng chung nằm ở `shared/` (`crt_shared`).
-- Trước khi bật worker: chép `worker-panel/.env.example` (và `worker-ocr/.env.example`) thành `.env`,
+- Trước khi bật worker: chép `worker-panel/.env.example` (`worker-ocr/.env.example`, `worker-character/.env.example`) thành `.env`,
   điền **cùng** bộ khoá `GOOGLE_DRIVE_*` với `main/.env`. Địa chỉ DB / Redis tự lấy theo `MAIN_HOST`
   (mặc định máy đang chạy Main), cổng 5432 của PostgreSQL phải mở cho máy worker.
 
@@ -222,13 +227,14 @@ python -m venv .venv                                  # lần đầu
 
 Không có PostgreSQL thì các test cần DB sẽ báo `skipped` thay vì lỗi.
 
-### Backend — Worker Panel / Worker OCR
+### Backend — Worker Panel / Worker OCR / Worker Character
 
 Test chạy trong image của từng worker (image đã cài sẵn `shared/`):
 
 ```powershell
 docker run --rm -v "${PWD}\worker-panel:/src:ro" crt-worker-panel:latest sh -c "pip install -q pytest; cp -r /src /w && cd /w && python -m pytest -q tests"
 docker run --rm -v "${PWD}\worker-ocr:/src:ro" crt-worker-ocr:latest sh -c "pip install -q pytest; cp -r /src /w && cd /w && python -m pytest -q tests"
+docker run --rm -v "${PWD}\worker-character:/src:ro" crt-worker-character:latest sh -c "pip install -q pytest; cp -r /src /w && cd /w && python -m pytest -q tests"
 ```
 
 ### Giao diện

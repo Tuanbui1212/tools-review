@@ -1,6 +1,6 @@
 # Module 05: Tự động Cắt khung tranh & Biên tập Panel (Panel Extraction & Editor)
 
-> **Trạng thái:** 🧪 **NGHIỆM THU & ĐÃ HOÀN THÀNH TRIỂN KHAI**  
+> **Trạng thái:** ✅ **ĐÃ XONG** (chủ dự án nghiệm thu 2026-12-26, D092)  
 > **Công đoạn Pipeline:** S3 (Tách panel & Xác định thứ tự đọc truyện)  
 > **Phạm vi:** Worker Panel (`worker-panel/`) + Main Backend API (`main/`) + Giao diện Web Canvas (`web/`)  
 > **Branch:** `feature/module-05-panel-extraction`

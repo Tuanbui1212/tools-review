@@ -27,7 +27,12 @@ export type MaterialStage =
   | "reading_dialogues"
   | "dialogues_error"
   | "dialogues_partial"
-  | "dialogues_done";
+  | "dialogues_done"
+  | "detecting_characters"
+  | "characters_error"
+  | "characters_partial"
+  | "characters_done"
+  | "gate_a_approved";
 
 export const MATERIAL_STAGE_CONFIG: Record<MaterialStage, { label: string; color: string }> = {
   draft: { label: "Nháp", color: "default" },
@@ -39,13 +44,21 @@ export const MATERIAL_STAGE_CONFIG: Record<MaterialStage, { label: string; color
   dialogues_error: { label: "Bước 2: Lỗi đọc thoại", color: "error" },
   dialogues_partial: { label: "Bước 2: Đọc thoại chưa đủ", color: "warning" },
   dialogues_done: { label: "Bước 2: Đã đọc thoại", color: "blue" },
+  detecting_characters: { label: "Bước 3: Đang nhận diện nhân vật", color: "processing" },
+  characters_error: { label: "Bước 3: Lỗi nhận diện", color: "error" },
+  characters_partial: { label: "Bước 3: Nhận diện chưa đủ", color: "warning" },
+  characters_done: { label: "Bước 3: Chờ duyệt", color: "blue" },
+  gate_a_approved: { label: "Bước 3: Đã duyệt", color: "success" },
 };
 
 /** Tab của bước mà tư liệu con đang đứng, để mở trang là vào đúng bước. */
-export const stageTab = (stage?: MaterialStage): "panels" | "dialogues" =>
-  stage && ["reading_dialogues", "dialogues_error", "dialogues_partial", "dialogues_done"].includes(stage)
-    ? "dialogues"
-    : "panels";
+export type StudioTab = "panels" | "dialogues" | "characters";
+
+export const stageTab = (stage?: MaterialStage): StudioTab => {
+  if (!stage || ["draft", "ready", "cutting_panels", "panels_error", "panels_done"].includes(stage))
+    return "panels";
+  return stage.includes("characters") || stage === "gate_a_approved" ? "characters" : "dialogues";
+};
 
 export const isStageRunning = (stage: MaterialStage) =>
   MATERIAL_STAGE_CONFIG[stage]?.color === "processing";
@@ -54,6 +67,8 @@ export interface Material extends Chapter {
   stage: MaterialStage;
   /** Đã sang bước đọc thoại: không cắt / sửa khung nữa */
   panels_locked: boolean;
+  /** Đã sang bước nhận diện nhân vật: chỉ còn sửa chữ, loại câu thoại */
+  dialogues_locked: boolean;
   created_by_name: string | null;
   panel_count: number;
   dialogue_count: number;
@@ -135,6 +150,9 @@ export interface ChapterPanel {
   /** Kết quả OCR lời thoại lần gần nhất: null (chưa đọc) | "ok" | "error" */
   ocr_status?: "ok" | "error" | null;
   ocr_error?: string | null;
+  /** Kết quả nhận diện nhân vật lần gần nhất (M07) */
+  character_status?: "ok" | "error" | null;
+  character_error?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -210,6 +228,11 @@ export interface PanelDialogue {
   clean_text: string;
   ocr_confidence: number;
   ocr_engine: string;
+  /** Người nói (M07). Rỗng và không phải người qua đường là "Chưa rõ" */
+  speaker_character_id: number | null;
+  speaker_is_extra: boolean;
+  speaker_confidence: number | null;
+  speaker_assigned_by: "ai" | "user" | null;
   created_at: string;
   updated_at: string;
 }
@@ -252,6 +275,87 @@ export type LivePageStatus = LivePageResult | "waiting" | "cutting";
 
 /** Khung trong lần OCR đang chạy: đang chờ, đang đọc, hoặc đã có kết quả */
 export type LivePanelStatus = LivePanelResult | "waiting" | "reading";
+
+/** Một lần nhân vật xuất hiện trong khung (M07); `character_id` rỗng là "Chưa rõ" */
+export interface Appearance {
+  id: number;
+  chapter_id: number;
+  chapter_panel_id: number;
+  character_id: number | null;
+  bbox_x: number;
+  bbox_y: number;
+  bbox_width: number;
+  bbox_height: number;
+  detect_confidence: number | null;
+  match_confidence: number | null;
+  source: "ai" | "user";
+  assigned_by: "ai" | "user" | null;
+  is_ignored: boolean;
+}
+
+/** Vùng nhân vật kèm ảnh khung, đủ để cắt ảnh theo toạ độ */
+export interface Face extends Appearance {
+  image_url: string;
+  panel_width: number;
+  panel_height: number;
+  panel_number: number;
+  material_display_id: string;
+}
+
+export type Gender = "unknown" | "male" | "female";
+
+export interface Character {
+  id: number;
+  project_id: number;
+  name: string;
+  /** false: tên do máy đặt ("Nhân vật 1") */
+  is_named: boolean;
+  aliases: string[];
+  gender: Gender;
+  description: string | null;
+  avatar: Face | null;
+  appearance_count: number;
+  dialogue_count: number;
+}
+
+export interface CharacterPayload {
+  name?: string;
+  gender?: Gender;
+  description?: string | null;
+  aliases?: string[];
+  avatar_appearance_id?: number;
+}
+
+export interface AppearanceItem {
+  id?: number;
+  bbox_x: number;
+  bbox_y: number;
+  bbox_width: number;
+  bbox_height: number;
+  character_id: number | null;
+  is_ignored: boolean;
+}
+
+export interface AppearancesAssignPayload {
+  appearance_ids: number[];
+  action: "assign" | "new" | "ignore" | "restore";
+  character_id?: number | null;
+  name?: string;
+}
+
+export interface SpeakerItem {
+  dialogue_id: number;
+  character_id: number | null;
+  is_extra: boolean;
+}
+
+/** Kết quả nhận diện 1 khung gửi kèm tiến độ */
+export interface LiveCharacterResult {
+  panel_id: number;
+  status: "ok" | "error";
+  count?: number;
+  error?: string;
+}
 
 /** 1 lần tải ảnh vào chapter (D089) */
 export interface UploadSession {

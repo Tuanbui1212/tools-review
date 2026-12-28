@@ -9,7 +9,11 @@ from app.repositories.base import BaseRepository
 ACTIVE_STATUSES = ("pending", "processing")
 TERMINAL_STATUSES = ("completed", "error", "failed", "cancelled")
 # Task chạy nền ghi đè panel / lời thoại của cả chapter: mỗi chapter chỉ chạy 1 task loại này
-CHAPTER_LOCK_TASK_TYPES = ("ai.extract_panels", "ai.extract_dialogues")
+CHAPTER_LOCK_TASK_TYPES = (
+    "ai.extract_panels",
+    "ai.extract_dialogues",
+    "ai.detect_characters",
+)
 # Task kẹt do BT-04 xử lý: batch/app/jobs/bt04_stuck_tasks.py (D083)
 
 

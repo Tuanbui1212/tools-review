@@ -69,6 +69,12 @@ class Chapter(IdMixin, TimestampMixin, Base):
     confirmed_by: Mapped[int | None] = mapped_column(
         BigInteger, ForeignKey("users.id", name="fk_chapters_confirmed_by", ondelete="SET NULL")
     )
+    # Gate A: đã duyệt nhân vật và người nói (M07). Lịch sử duyệt, bỏ duyệt ở audit_logs
+    gate_a_approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    gate_a_approved_by: Mapped[int | None] = mapped_column(
+        BigInteger,
+        ForeignKey("users.id", name="fk_chapters_gate_a_approved_by", ondelete="SET NULL"),
+    )
     chapter_number: Mapped[int] = mapped_column(Integer, nullable=False)
     title: Mapped[str | None] = mapped_column(Text)
     status: Mapped[str] = mapped_column(

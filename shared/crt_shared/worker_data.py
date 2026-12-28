@@ -22,6 +22,7 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session, sessionmaker
 
+from crt_shared import character_store
 from crt_shared.drive_credentials import database_loader
 from crt_shared.file_storage import FileStorage, build_storage
 from crt_shared.pipeline_store import PipelineStore, redis_publisher
@@ -330,3 +331,31 @@ class DataClient:
             logger.info("Đã ghi trạng thái OCR khung: %d ok, %d lỗi", ok, len(items) - ok)
         except Exception as exc:  # noqa: BLE001
             logger.error("Không ghi được trạng thái OCR khung (%d mục): %s", len(items), exc)
+
+    # ------------------------------------------------------------------ nhân vật (M07)
+
+    def load_characters(self, chapter_id: int, model: str) -> dict[str, Any]:
+        return self._timed(
+            f"Lấy dữ liệu nhân vật chapter={chapter_id}",
+            lambda s: character_store.load_chapter(s, chapter_id, model),
+        )
+
+    def save_characters(self, chapter_id: int, **result: Any) -> dict[str, int]:
+        return self._timed(
+            f"Lưu nhân vật chapter={chapter_id}",
+            lambda s: character_store.save_result(s, chapter_id, **result),
+        )
+
+    def missing_embeddings(self, chapter_id: int, model: str) -> list[dict[str, Any]]:
+        return self._timed(
+            f"Tìm vùng chưa có đặc trưng chapter={chapter_id}",
+            lambda s: character_store.missing_embeddings(s, chapter_id, model),
+        )
+
+    def save_embedding(
+        self, row: dict[str, Any], embedding: list[float] | None, model: str
+    ) -> bool:
+        return self._timed(
+            f"Lưu đặc trưng vùng {row['id']}",
+            lambda s: character_store.save_embedding(s, row, embedding, model),
+        )

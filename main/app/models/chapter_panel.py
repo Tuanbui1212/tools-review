@@ -60,6 +60,9 @@ class ChapterPanel(IdMixin, TimestampMixin, Base):
     # Kết quả OCR lời thoại (M06) lần gần nhất của khung: None (chưa đọc) | "ok" | "error"
     ocr_status: Mapped[str | None] = mapped_column(String(16))
     ocr_error: Mapped[str | None] = mapped_column(Text)
+    # Kết quả nhận diện nhân vật (M07) lần gần nhất: None (chưa nhận diện) | "ok" | "error"
+    character_status: Mapped[str | None] = mapped_column(String(16))
+    character_error: Mapped[str | None] = mapped_column(Text)
 
     # passive_deletes: để PostgreSQL tự xoá dây chuyền (ON DELETE CASCADE). Không có cờ này,
     # SQLAlchemy gán khoá ngoại = NULL cho bản ghi con khi xoá cha -> lỗi NOT NULL (500).

@@ -177,6 +177,7 @@ def _no_real_task_dispatch(monkeypatch: pytest.MonkeyPatch) -> list[dict]:
         sent.append({"name": name, "queue": queue, "kwargs": kwargs, "task_id": task_id})
 
     monkeypatch.setattr("app.services.pipeline_task_service.send_task", fake_send_task)
+    monkeypatch.setattr("app.services.character_service.send_task", fake_send_task)
     # Lệnh dừng task (huỷ / bộ dọn task treo / hết giờ chờ) cũng không gửi tới Redis thật
     monkeypatch.setattr("app.services.pipeline_task_service.revoke_task", lambda task_id: None)
     monkeypatch.setattr("app.integrations.task_queue.revoke_task", lambda task_id: None)

@@ -75,6 +75,10 @@ class PanelDialogueRead(BaseModel):
     clean_text: str
     ocr_confidence: ConfidenceOut
     ocr_engine: str
+    speaker_character_id: int | None = None  # cùng speaker_is_extra=False là "Chưa rõ" (M07)
+    speaker_is_extra: bool = False
+    speaker_confidence: float | None = None
+    speaker_assigned_by: str | None = None
     created_at: datetime
     updated_at: datetime
 

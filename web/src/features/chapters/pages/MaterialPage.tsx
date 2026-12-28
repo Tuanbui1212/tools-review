@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Navigate, useNavigate, useParams, useSearchParams } from "react-router-dom";
 
 import { useProject } from "../../projects/hooks/useProjects";
+import { ChapterCharactersTab } from "../components/ChapterCharactersTab";
 import { ChapterDialoguesTab } from "../components/ChapterDialoguesTab";
 import { ChapterPanelsTab } from "../components/ChapterPanelsTab";
 import { MaterialStageTag } from "../components/MaterialStageTag";
@@ -158,6 +159,7 @@ export function MaterialPage() {
           hasPermission={hasPermission}
           stage={info?.stage}
           panelsLocked={info?.panels_locked ?? true}
+          dialoguesLocked={info?.dialogues_locked ?? true}
           onDirtyChange={setDirty}
         />
       ) : (
@@ -318,6 +320,7 @@ function Studio({
   hasPermission,
   stage,
   panelsLocked,
+  dialoguesLocked,
   onDirtyChange,
 }: {
   material: Chapter;
@@ -325,6 +328,7 @@ function Studio({
   hasPermission: boolean;
   stage?: MaterialStage;
   panelsLocked: boolean;
+  dialoguesLocked: boolean;
   onDirtyChange: (dirty: boolean) => void;
 }) {
   const [searchParams, setSearchParams] = useSearchParams();
@@ -332,11 +336,13 @@ function Studio({
   // bị huỷ...) không tự nhảy tab khi đang xem.
   const [initialTab] = useState(() => stageTab(stage));
   const param = searchParams.get("tab");
-  const tab = param === "dialogues" || param === "panels" ? param : initialTab;
+  const tab = ["panels", "dialogues", "characters"].includes(param ?? "") ? param! : initialTab;
+  const approved = stage === "gate_a_approved";
 
   const [panelsDirty, setPanelsDirty] = useState(false);
   const [dialoguesDirty, setDialoguesDirty] = useState(false);
-  const dirty = panelsDirty || dialoguesDirty;
+  const [charactersDirty, setCharactersDirty] = useState(false);
+  const dirty = panelsDirty || dialoguesDirty || charactersDirty;
   useEffect(() => {
     onDirtyChange(dirty);
     return () => onDirtyChange(false);
@@ -374,11 +380,40 @@ function Studio({
           key: "dialogues",
           label: "2. Đọc lời thoại",
           children: (
-            <ChapterDialoguesTab
+            <>
+              {hasPermission && dialoguesLocked && (
+                <Alert
+                  type="info"
+                  showIcon
+                  style={{ marginBottom: 16 }}
+                  message={
+                    approved
+                      ? "Tư liệu con đã duyệt nên lời thoại chỉ để xem. Muốn sửa thì bỏ duyệt ở tab Nhân vật."
+                      : "Đã sang bước nhận diện nhân vật: vẫn sửa được chữ và loại câu, không thêm, xoá, di chuyển bong bóng hay quét lại cả khung được nữa."
+                  }
+                />
+              )}
+              <ChapterDialoguesTab
+                chapter={material}
+                pages={pages}
+                canEdit={hasPermission && !approved}
+                locked={dialoguesLocked}
+                onDirtyChange={setDialoguesDirty}
+              />
+            </>
+          ),
+        },
+        {
+          key: "characters",
+          label: "3. Nhân vật",
+          children: (
+            <ChapterCharactersTab
               chapter={material}
               pages={pages}
-              canEdit={hasPermission}
-              onDirtyChange={setDialoguesDirty}
+              stage={stage}
+              started={dialoguesLocked}
+              hasPermission={hasPermission}
+              onDirtyChange={setCharactersDirty}
             />
           ),
         },

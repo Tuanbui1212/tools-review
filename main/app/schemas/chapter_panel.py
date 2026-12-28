@@ -41,6 +41,8 @@ class ChapterPanelRead(BaseModel):
 
     ocr_status: str | None = None
     ocr_error: str | None = None
+    character_status: str | None = None
+    character_error: str | None = None
 
     id: int
     chapter_id: int

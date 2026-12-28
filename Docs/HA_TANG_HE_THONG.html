@@ -165,6 +165,7 @@ kbd{display:inline-block;min-width:26px;padding:1px 7px;border:1px solid var(--l
 <button role="tab" id="tab-db" data-p="db" aria-controls="pane-db" aria-selected="false" tabindex="-1">Database</button>
 <button role="tab" id="tab-m05" data-p="m05" aria-controls="pane-m05" aria-selected="false" tabindex="-1">Module 05: Cắt khung</button>
 <button role="tab" id="tab-m06" data-p="m06" aria-controls="pane-m06" aria-selected="false" tabindex="-1">Module 06: Lời thoại</button>
+<button role="tab" id="tab-m07" data-p="m07" aria-controls="pane-m07" aria-selected="false" tabindex="-1">Module 07: Nhân vật</button>
 </nav>
 <div class="tip" id="tip" role="tooltip" hidden></div>
 <div class="pane" id="pane-infra" role="tabpanel" aria-labelledby="tab-infra" tabindex="-1">
@@ -185,7 +186,7 @@ kbd{display:inline-block;min-width:26px;padding:1px 7px;border:1px solid var(--l
   <div><button class="btn" id="prev">Trước</button><button class="btn" id="play">Tạm dừng</button><button class="btn" id="next">Sau</button><button class="btn" id="stop">Đóng</button></div>
 </div>
 <div class="scroll">
-<svg id="arch" class="arch" viewBox="0 0 1200 740" role="group" aria-label="Sơ đồ hạ tầng: trình duyệt gọi Main qua HTTP và WebSocket; Main đọc ghi PostgreSQL, lưu ảnh upload lên Google Drive và đẩy message chỉ có ID vào Redis; worker-panel và worker-ocr lấy ID từ Redis, đọc ghi thẳng PostgreSQL và Google Drive, publish tiến độ lên Redis; process batch riêng đọc ghi PostgreSQL, thống kê dung lượng và xoá hẳn ảnh quá hạn trong thư mục _trash trên Google Drive.">
+<svg id="arch" class="arch" viewBox="0 0 1200 740" role="group" aria-label="Sơ đồ hạ tầng: trình duyệt gọi Main qua HTTP và WebSocket; Main đọc ghi PostgreSQL, lưu ảnh upload lên Google Drive và đẩy message chỉ có ID vào Redis; worker-panel, worker-ocr và worker-character lấy ID từ Redis, đọc ghi thẳng PostgreSQL và Google Drive, publish tiến độ lên Redis; process batch riêng đọc ghi PostgreSQL, thống kê dung lượng và xoá hẳn ảnh quá hạn trong thư mục _trash trên Google Drive.">
 <defs>
   <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker>
   <marker id="ao" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#ff4f00"/></marker>
@@ -242,7 +243,7 @@ kbd{display:inline-block;min-width:26px;padding:1px 7px;border:1px solid var(--l
 <text x="805" y="60" text-anchor="middle" font-size="17" font-weight="700">PostgreSQL 17</text>
 <text x="805" y="80" text-anchor="middle" font-size="13" opacity=".75">:5432 · DB crt</text>
 <text x="805" y="106" text-anchor="middle" font-size="13">users, projects, chapters</text>
-<text x="805" y="125" text-anchor="middle" font-size="13">pages, panels, dialogues</text>
+<text x="805" y="125" text-anchor="middle" font-size="13">pages, panels, dialogues, characters</text>
 <text x="805" y="144" text-anchor="middle" font-size="13">pipeline_tasks + task_events</text>
 </g>
 
@@ -251,7 +252,7 @@ kbd{display:inline-block;min-width:26px;padding:1px 7px;border:1px solid var(--l
 <rect x="690" y="290" width="230" height="150" rx="12" fill="none" stroke="#ff4f00" stroke-width="2.5"/>
 <text x="805" y="320" text-anchor="middle" font-size="17" font-weight="700">Redis 7</text>
 <text x="805" y="340" text-anchor="middle" font-size="13" opacity=".75">:6379</text>
-<text x="805" y="366" text-anchor="middle" font-size="13">4 hàng đợi Celery</text>
+<text x="805" y="366" text-anchor="middle" font-size="13">6 hàng đợi Celery</text>
 <text x="805" y="385" text-anchor="middle" font-size="13">kết quả task đồng bộ</text>
 <text x="805" y="404" text-anchor="middle" font-size="13">pub/sub tiến độ (worker → Main)</text>
 <text x="805" y="423" text-anchor="middle" font-size="13">lệnh dừng (revoke)</text>
@@ -286,6 +287,15 @@ kbd{display:inline-block;min-width:26px;padding:1px 7px;border:1px solid var(--l
 <text x="1085" y="423" text-anchor="middle" font-size="11">OCR_CONCURRENCY process (1)</text>
 <text x="1085" y="442" text-anchor="middle" font-size="13">ocr_fast_queue + ocr_queue</text>
 <text x="1085" y="472" text-anchor="middle" font-size="13" opacity=".75">health :8102</text>
+</g>
+
+<!-- worker-character -->
+<g class="node" data-n="character" tabindex="0" role="button" aria-label="Xem chi tiết worker-character">
+<rect x="990" y="516" width="190" height="112" rx="12" fill="none" stroke="currentColor" stroke-width="2"/>
+<text x="1085" y="544" text-anchor="middle" font-size="17" font-weight="700">worker-character</text>
+<text x="1085" y="564" text-anchor="middle" font-size="13" opacity=".75">CPU · ONNX Runtime</text>
+<text x="1085" y="588" text-anchor="middle" font-size="13">nhân vật, người nói</text>
+<text x="1085" y="608" text-anchor="middle" font-size="11">CHARACTER_CONCURRENCY (1)</text>
 </g>
 
 <!-- FE <-> Main -->
@@ -333,21 +343,30 @@ kbd{display:inline-block;min-width:26px;padding:1px 7px;border:1px solid var(--l
 <text x="955" y="416" text-anchor="middle" font-size="12">ocr_fast</text>
 </g>
 
+<g class="edge" data-e="qc" data-links="redis character">
+<path d="M920 428 H942 V572 H988" fill="none" stroke="#ff4f00" stroke-width="2.5" marker-end="url(#ao)"/>
+<text x="934" y="486" text-anchor="end" font-size="12">character_queue</text>
+<text x="934" y="502" text-anchor="end" font-size="12">character_fast_queue</text>
+</g>
+
 <!-- workers -> PostgreSQL + Drive trực tiếp (D075), gom 1 trục bên phải -->
-<g class="edge" data-e="wpg" data-links="panel ocr pg">
+<g class="edge" data-e="wpg" data-links="panel ocr character pg">
+<line x1="1180" y1="572" x2="1192" y2="572" stroke="#ff4f00" stroke-width="2.5"/>
+<line x1="1192" y1="572" x2="1192" y2="415" stroke="#ff4f00" stroke-width="2.5"/>
 <line x1="1180" y1="220" x2="1192" y2="220" stroke="#ff4f00" stroke-width="2.5"/>
 <line x1="1180" y1="415" x2="1192" y2="415" stroke="#ff4f00" stroke-width="2.5"/>
 <line x1="1192" y1="415" x2="1192" y2="62" stroke="#ff4f00" stroke-width="2.5"/>
 <path d="M1192 62 H922" fill="none" stroke="#ff4f00" stroke-width="2.5" marker-end="url(#ao)"/>
 <text x="1056" y="54" text-anchor="middle" font-size="12">worker: SQL theo ID → đường dẫn,</text>
-<text x="1056" y="84" text-anchor="middle" font-size="12">ghi panel, lời thoại, tiến độ</text>
+<text x="1056" y="84" text-anchor="middle" font-size="12">ghi khung, thoại, nhân vật, tiến độ</text>
 </g>
-<g class="edge" data-e="wdr" data-links="panel ocr drive">
+<g class="edge" data-e="wdr" data-links="panel ocr character drive">
+<line x1="1180" y1="572" x2="1192" y2="572" stroke="#ff4f00" stroke-width="2.5"/>
 <line x1="1180" y1="220" x2="1192" y2="220" stroke="#ff4f00" stroke-width="2.5"/>
 <line x1="1180" y1="415" x2="1192" y2="415" stroke="#ff4f00" stroke-width="2.5"/>
 <line x1="1192" y1="220" x2="1192" y2="652" stroke="#ff4f00" stroke-width="2.5"/>
 <path d="M1192 652 H922" fill="none" stroke="#ff4f00" stroke-width="2.5" marker-end="url(#ao)"/>
-<text x="1056" y="644" text-anchor="middle" font-size="12">worker: tải ảnh trang,</text>
+<text x="1056" y="644" text-anchor="middle" font-size="12">worker: tải ảnh trang, khung</text>
 <text x="1056" y="672" text-anchor="middle" font-size="12">lưu ảnh panel, bỏ vào _trash</text>
 </g>
 
@@ -374,7 +393,7 @@ kbd{display:inline-block;min-width:26px;padding:1px 7px;border:1px solid var(--l
 <section class="band dark">
 <div class="wrap">
 <h2>Một lần bấm "Cắt khung" đi qua hệ thống</h2>
-<p class="lead">Ví dụ cắt khung cả chapter. OCR cả chapter đi đúng đường này, chỉ đổi hàng đợi thành <code>ocr_queue</code> và worker thành worker-ocr.</p>
+<p class="lead">Ví dụ cắt khung cả chapter. OCR cả chapter đi đúng đường này, chỉ đổi hàng đợi thành <code>ocr_queue</code> và worker thành worker-ocr. Nhận diện nhân vật cũng vậy, với <code>character_queue</code> và worker-character.</p>
 <ol class="steps">
   <li><b>Trình duyệt gọi Main</b><span><code>POST /chapters/{id}/extract-panels</code>. Main khoá chapter, kiểm tra không có task khác đang chạy.</span></li>
   <li><b>Main ghi DB</b><span>Tạo dòng <code>pipeline_tasks</code> = pending và dòng lịch sử "created" trong <code>pipeline_task_events</code>.</span></li>
@@ -405,6 +424,7 @@ kbd{display:inline-block;min-width:26px;padding:1px 7px;border:1px solid var(--l
 <tr><td>worker-panel-api</td><td>FastAPI (health)</td><td>8103</td><td>worker-panel/docker-compose.yml</td><td><code>…/worker-panel-api-*.log</code></td></tr>
 <tr><td>worker-ocr</td><td>Celery, GPU · <code>OCR_CONCURRENCY</code> process (mặc định 1) · ocr_fast_queue + ocr_queue</td><td>không mở cổng</td><td>worker-ocr/docker-compose.yml</td><td><code>worker-ocr/logs/worker-ocr-*.log</code></td></tr>
 <tr><td>worker-ocr-api</td><td>FastAPI (health)</td><td>8102</td><td>worker-ocr/docker-compose.yml</td><td><code>…/worker-ocr-api-*.log</code></td></tr>
+<tr><td>worker-character</td><td>Celery, CPU, ONNX Runtime · <code>CHARACTER_CONCURRENCY</code> process (mặc định 1) · character_fast_queue + character_queue</td><td>không mở cổng</td><td>worker-character/docker-compose.yml</td><td><code>worker-character/logs/worker-character-*.log</code></td></tr>
 <tr><td>batch</td><td>project riêng <code>batch/app</code>, <code>python -m app</code> · BT-01 1h, BT-02 2h, BT-03 3h, BT-04 mỗi 60 s</td><td>không mở cổng</td><td>batch/docker-compose.yml (batch/Dockerfile)</td><td><code>batch/logs/batch-*.log</code></td></tr>
 </tbody>
 </table>
@@ -415,8 +435,8 @@ kbd{display:inline-block;min-width:26px;padding:1px 7px;border:1px solid var(--l
 <div class="wrap">
 <h2>Dữ liệu nằm ở đâu</h2>
 <div class="grid2">
-  <div class="note"><h3>PostgreSQL: dữ liệu nghiệp vụ</h3><p>Người dùng, dự án, thành viên, chapter, trang, panel, lời thoại, glossary. Trạng thái job: <code>pipeline_tasks</code> (trạng thái hiện tại, worker, lần chạy, heartbeat) và <code>pipeline_task_events</code> (lịch sử). File và dung lượng: <code>material_files</code>, <code>storage_daily_stats</code>. Lịch sử batch: <code>batch_runs</code>. Nhật ký hoạt động: <code>audit_logs</code>, chỉ thêm, chỉ admin xem. Trạng thái từng trang / khung: <code>panel_status</code>, <code>ocr_status</code>.</p></div>
-  <div class="note"><h3>Redis: chỉ dữ liệu tạm</h3><p>Hàng đợi <code>panel_queue</code>, <code>panel_fast_queue</code>, <code>ocr_queue</code>, <code>ocr_fast_queue</code>; kết quả task đồng bộ; kênh pub/sub <code>channel:task:{id}</code> và <code>channel:chapter:{id}</code>. Mất Redis thì không mất dữ liệu nghiệp vụ.</p></div>
+  <div class="note"><h3>PostgreSQL: dữ liệu nghiệp vụ</h3><p>Người dùng, dự án, thành viên, chapter, trang, panel, lời thoại, nhân vật, glossary. Trạng thái job: <code>pipeline_tasks</code> (trạng thái hiện tại, worker, lần chạy, heartbeat) và <code>pipeline_task_events</code> (lịch sử). File và dung lượng: <code>material_files</code>, <code>storage_daily_stats</code>. Lịch sử batch: <code>batch_runs</code>. Nhật ký hoạt động: <code>audit_logs</code>, chỉ thêm, chỉ admin xem. Trạng thái từng trang / khung: <code>panel_status</code>, <code>ocr_status</code>, <code>character_status</code>.</p></div>
+  <div class="note"><h3>Redis: chỉ dữ liệu tạm</h3><p>Hàng đợi <code>panel_queue</code>, <code>panel_fast_queue</code>, <code>ocr_queue</code>, <code>ocr_fast_queue</code>, <code>character_queue</code>, <code>character_fast_queue</code>; kết quả task đồng bộ; kênh pub/sub <code>channel:task:{id}</code> và <code>channel:chapter:{id}</code>. Mất Redis thì không mất dữ liệu nghiệp vụ.</p></div>
   <div class="note"><h3>Google Drive: mọi file ảnh</h3><p><code>Project_{id}/Chapter_{số}/</code> chứa ảnh trang, <code>…/panels/</code> chứa ảnh panel. DB lưu mã <code>gdrive:&lt;id&gt;</code>. Main có cache RAM (<code>MEDIA_CACHE_MB</code>), không có cache đĩa. Admin liên kết tài khoản trên Web, mục Kho lưu trữ (D079). Chưa cấu hình Drive thì thao tác ảnh trả 503 <code>storage_not_configured</code>.</p></div>
   <div class="note"><h3>_trash: thùng rác của app trên Drive</h3><p>Xoá trang, panel, chapter, dự án, cắt lại, worker trả ảnh: tất cả chuyển vào <code>_trash</code> kèm thời điểm và thư mục cũ (ID file không đổi). BT-02 chạy lúc 2h sáng, xoá hẳn mục đã quá <code>TRASH_RETENTION_DAYS</code> = 7 ngày.</p></div>
   <div class="note"><h3>Batch nào xoá gì</h3><p><b>BT-02</b> xoá dữ liệu: dự án, chapter và ảnh đã xoá mềm quá 7 ngày, cả trên Drive lẫn trong DB. <b>BT-03</b> xoá nhật ký hoạt động: quá 90 ngày với đăng nhập, kết quả task, lượt batch, task kẹt; quá 1 năm với mọi thứ còn lại. <b>BT-04</b> không xoá hẳn gì, chỉ chuyển ảnh tải dở vào <code>_trash</code>. <b>BT-01</b> không xoá ảnh hay dữ liệu.</p></div>
@@ -447,13 +467,13 @@ fe:{t:'Trình duyệt (FE)',s:'Giao diện React, cổng 3000. Chỉ nói chuy�
  d:['Gọi API qua <code>/api</code>; Vite chuyển tiếp sang Main cổng 8000.','Nhận % tiến độ qua WebSocket; mất WebSocket thì tự hỏi lại mỗi 2 giây.','Upload chia lượt nhỏ, mỗi lượt tối đa 8 trang hoặc 40 MB. Đóng tab giữa chừng thì huỷ cả lần tải.','Access token chỉ sống 15 phút và tự làm mới.'],
  f:'Tải lại trang không làm mất task: task chạy ở worker, mở lại là theo dõi tiếp.',c:['cd web; npm run dev']},
 main:{t:'Main · FastAPI',s:'Cửa ngõ duy nhất: kiểm tra quyền, tạo task, đẩy ID vào Redis.',
- d:['Kiểm tra quyền admin / root / sub và quyền trong từng dự án.','Khoá chapter: mỗi chapter chỉ chạy 1 task cắt khung hoặc OCR cùng lúc.','Nhận ảnh upload rồi lưu thẳng lên Google Drive.','Phát ảnh cho Web bằng link có chữ ký, có cache trong RAM.','Ghi nhật ký hoạt động cho mọi thao tác thay đổi dữ liệu, kể cả khi thất bại (D085).','Quản lý cấu trúc DB bằng Alembic.'],
+ d:['Kiểm tra quyền admin / root / sub và quyền trong từng dự án.','Khoá chapter: mỗi chapter chỉ chạy 1 task cắt khung, OCR hoặc nhận diện nhân vật cùng lúc.','Nhận ảnh upload rồi lưu thẳng lên Google Drive.','Phát ảnh cho Web bằng link có chữ ký, có cache trong RAM.','Ghi nhật ký hoạt động cho mọi thao tác thay đổi dữ liệu, kể cả khi thất bại (D085).','Quản lý cấu trúc DB bằng Alembic.'],
  f:'Main dừng thì Web không dùng được, nhưng task đang chạy ở worker vẫn chạy tiếp.',c:['cd main; docker compose up -d postgres redis api','docker logs -f crt-main-api']},
 pg:{t:'PostgreSQL 17',s:'Dữ liệu nghiệp vụ và trạng thái mọi task. Cổng 5432.',
- d:['Người dùng, dự án, chapter, trang, khung, lời thoại, glossary.','<code>pipeline_tasks</code>: trạng thái, % tiến độ, worker đang giữ, ai đóng task và vì sao.','<code>material_files</code>: định dạng, dung lượng, kích thước của mọi file; <code>storage_daily_stats</code>: dung lượng theo ngày.','<code>batch_runs</code>: lịch sử chạy của batch.','<code>audit_logs</code>: nhật ký hoạt động, ai (người dùng, worker, batch) đã làm gì. DB chặn sửa và xoá.','<code>pipeline_task_events</code>: lịch sử từng task.','<code>storage_connections</code>: tài khoản Google Drive đã liên kết, token được mã hoá.'],
+ d:['Người dùng, dự án, chapter, trang, khung, lời thoại, nhân vật, glossary.','<code>pipeline_tasks</code>: trạng thái, % tiến độ, worker đang giữ, ai đóng task và vì sao.','<code>material_files</code>: định dạng, dung lượng, kích thước của mọi file; <code>storage_daily_stats</code>: dung lượng theo ngày.','<code>batch_runs</code>: lịch sử chạy của batch.','<code>audit_logs</code>: nhật ký hoạt động, ai (người dùng, worker, batch) đã làm gì. DB chặn sửa và xoá.','<code>pipeline_task_events</code>: lịch sử từng task.','<code>storage_connections</code>: tài khoản Google Drive đã liên kết, token được mã hoá.'],
  f:'Mất kết nối DB thì Main trả 503 <code>database_unavailable</code>.',c:['cd main; docker compose exec api alembic upgrade head']},
 redis:{t:'Redis 7',s:'Hàng đợi task và kênh báo tiến độ. Cổng 6379.',
- d:['<code>panel_queue</code>, <code>ocr_queue</code>: việc cả chapter, chạy nền.','<code>panel_fast_queue</code>, <code>ocr_fast_queue</code>: việc 1 trang hoặc 1 khung, người dùng đang chờ.','Kênh pub/sub chuyển % tiến độ từ worker về Main.','Chuyển lệnh dừng task (revoke) tới worker.'],
+ d:['<code>panel_queue</code>, <code>ocr_queue</code>, <code>character_queue</code>: việc cả chapter, chạy nền.','<code>panel_fast_queue</code>, <code>ocr_fast_queue</code>, <code>character_fast_queue</code>: việc 1 trang hoặc 1 khung, người dùng đang chờ.','Kênh pub/sub chuyển % tiến độ từ worker về Main.','Chuyển lệnh dừng task (revoke) tới worker.'],
  f:'Chỉ chứa dữ liệu tạm. Mất Redis thì không tạo được task mới (503 <code>queue_unavailable</code>), dữ liệu nghiệp vụ vẫn còn.',c:['docker logs crt-redis']},
 drive:{t:'Google Drive',s:'Nơi duy nhất lưu ảnh. Có thùng rác _trash giữ 7 ngày.',
  d:['<code>Project_x/Chapter_y/</code> chứa ảnh trang, <code>panels/</code> chứa ảnh khung.','DB chỉ lưu mã <code>gdrive:&lt;id&gt;</code>; chuyển thư mục thì mã không đổi.','Ảnh bị xoá vào <code>_trash</code> trước, quá 7 ngày BT-02 mới xoá hẳn.','Admin liên kết tài khoản trên Web, mục Kho lưu trữ. Main, worker, batch dùng chung.'],
@@ -464,11 +484,14 @@ panel:{t:'worker-panel',s:'Cắt khung tranh bằng OpenCV, chỉ cần CPU.',
 ocr:{t:'worker-ocr',s:'Đọc lời thoại bằng RapidOCR + VietOCR, chạy GPU.',
  d:['RapidOCR tìm dòng chữ, VietOCR đọc tiếng Việt và tiếng Anh.','Sắp thứ tự đọc theo hướng đọc của dự án, sửa tên riêng theo glossary.','Tải trước ảnh khung kế tiếp trong lúc GPU đọc khung hiện tại.','Không có GPU thì tự chạy bằng CPU.'],
  f:'Đang OCR cả chapter thì việc quét lại 1 khung phải chờ, vì mặc định chỉ có 1 process.',c:['cd worker-ocr; docker compose up -d','docker logs -f crt-worker-ocr']},
+character:{t:'worker-character',s:'Tìm nhân vật trong khung và đoán ai nói câu nào. Chỉ cần CPU.',
+ d:['Nhận <code>character_queue</code> và <code>character_fast_queue</code>.','Tìm đầu nhân vật, so với người đã biết trong dự án, gom người lạ thành nhân vật mới.','Đoán người nói theo khoảng cách từ bong bóng tới đầu nhân vật.','Không ghi đè phần người dùng đã sửa.','Model đóng sẵn trong image, chạy không cần mạng. Tốn khoảng 1,5 GB RAM.'],
+ f:'Khung lỗi tự thử lại 3 lần, vẫn lỗi thì giữ kết quả cũ. Worker tắt thì cắt khung và đọc thoại vẫn chạy bình thường.',c:['cd worker-character; docker compose up -d','docker logs -f crt-worker-character']},
 batch:{t:'Batch',s:'BT-01 dung lượng (1h), BT-02 xoá vật lý (2h), BT-03 dọn nhật ký (3h), BT-04 task kẹt và ảnh tải dở (mỗi phút).',
  d:['<b>BT-01 · 1h sáng:</b> đối chiếu file với Drive, ghi dung lượng từng dự án và toàn hệ thống vào <code>storage_daily_stats</code>.','<b>BT-02 · 2h sáng:</b> <b>xoá hẳn</b> dự án, chapter và ảnh đã xoá quá 7 ngày, cả trên Drive lẫn trong DB. Dự án chỉ còn giữ dòng <code>projects</code>.','<b>BT-03 · 3h sáng:</b> xoá nhật ký hoạt động quá hạn: 90 ngày với đăng nhập, kết quả task, lượt batch; 1 năm với mọi thứ còn lại.','<b>BT-04 · mỗi phút:</b> bắt task kẹt theo từng nguyên nhân, ghi <code>closed_by</code>, <code>close_code</code>, <code>closed_reason</code>. Mất worker hoặc mất tin nhắn thì tự chạy lại một lần; quá 6 tiếng thì dừng. Lần tải ảnh mà trình duyệt im lặng quá 15 phút cũng bị huỷ, ảnh tải dở vào <code>_trash</code>.','Máy tắt qua giờ chạy thì khi bật lại batch chạy bù một lượt. Lịch sử nằm ở <code>batch_runs</code>.'],
  f:'Batch tắt thì cắt khung và OCR vẫn chạy, nhưng task kẹt không tự được gỡ và rác dồn lại.',c:['cd batch; docker compose up -d','docker logs -f crt-batch','docker compose exec batch python -m app --run BT-02 --dry-run']}
 };
-const EDGES={http:'Web gọi API: đăng nhập, xem dữ liệu, upload, bấm chạy task.',ws:'Main đẩy % tiến độ xuống trình duyệt ngay khi worker báo.',mpg:'Main đọc / ghi dữ liệu nghiệp vụ và tạo dòng pipeline_tasks.',bpg:'Batch đóng task kẹt và lần tải ảnh bỏ dở, xoá hẳn dữ liệu quá 7 ngày, xoá nhật ký quá hạn, ghi dung lượng và lịch sử chạy.',send:'Message chỉ có ID (task, chapter, trang), không có ảnh hay đường dẫn.',pub:'Main nghe kênh tiến độ mà worker phát lên Redis.',qp:'worker-panel lấy việc cắt khung từ hàng đợi.',qo:'worker-ocr lấy việc đọc lời thoại; hàng đợi nhanh được ưu tiên.',wpg:'Worker tự tra đường dẫn ảnh theo ID, tự ghi kết quả và tiến độ.',wdr:'Worker tự tải ảnh trang và lưu ảnh khung, không đi qua Main.',mdr:'Main lưu ảnh upload, đọc ảnh cho người xem, chuyển ảnh bị xoá vào _trash.',bdr:'Batch đọc dung lượng file, chuyển ảnh tải dở vào _trash, xoá hẳn mục quá hạn trong _trash.'};
+const EDGES={http:'Web gọi API: đăng nhập, xem dữ liệu, upload, bấm chạy task.',ws:'Main đẩy % tiến độ xuống trình duyệt ngay khi worker báo.',mpg:'Main đọc / ghi dữ liệu nghiệp vụ và tạo dòng pipeline_tasks.',bpg:'Batch đóng task kẹt và lần tải ảnh bỏ dở, xoá hẳn dữ liệu quá 7 ngày, xoá nhật ký quá hạn, ghi dung lượng và lịch sử chạy.',send:'Message chỉ có ID (task, chapter, trang), không có ảnh hay đường dẫn.',pub:'Main nghe kênh tiến độ mà worker phát lên Redis.',qp:'worker-panel lấy việc cắt khung từ hàng đợi.',qo:'worker-ocr lấy việc đọc lời thoại; hàng đợi nhanh được ưu tiên.',qc:'worker-character lấy việc nhận diện nhân vật; hàng đợi nhanh được ưu tiên.',wpg:'Worker tự tra đường dẫn ảnh theo ID, tự ghi kết quả và tiến độ.',wdr:'Worker tự tải ảnh trang và lưu ảnh khung, không đi qua Main.',mdr:'Main lưu ảnh upload, đọc ảnh cho người xem, chuyển ảnh bị xoá vào _trash.',bdr:'Batch đọc dung lượng file, chuyển ảnh tải dở vào _trash, xoá hẳn mục quá hạn trong _trash.'};
 // Mỗi bước: tiêu đề, giải thích, các khối + đường nối sáng lên
 const job=(w,q,qe,name)=>[
  ['Trình duyệt gọi Main','Main kiểm tra quyền và khoá chapter.','fe http main'],
@@ -482,6 +505,7 @@ const job=(w,q,qe,name)=>[
 const FLOWS={
 cut:['Cắt khung',job('panel','panel_queue','qp','worker-panel')],
 ocr:['Nhận diện lời thoại',job('ocr','ocr_queue','qo','worker-ocr')],
+char:['Nhận diện nhân vật',job('character','character_queue','qc','worker-character')],
 up:['Upload ảnh',[['Trình duyệt gửi ảnh','Chia lượt nhỏ, mỗi lượt tối đa 8 trang hoặc 40 MB.','fe http main'],['Main lưu lên Google Drive','Kiểm tra ảnh rồi lưu, tối đa 8 ảnh cùng lúc. Không ghi xuống đĩa.','main mdr drive'],['Main ghi ảnh tạm','Lưu mã gdrive vào upload_files. Ảnh chưa vào chapter.','main mpg pg'],['Gửi lượt tiếp','Trình duyệt hiện tiến độ rồi gửi tiếp. Ảnh hỏng báo ngay trên ảnh đó; mất mạng thì có nút Tiếp tục.','main http fe'],['Hoàn tất','Đủ ảnh thì Main chuyển ảnh tạm thành trang của chapter, đúng thứ tự.','fe http main mpg pg'],['Bỏ dở thì dọn','Đóng tab là huỷ ngay. Mất liên lạc quá 15 phút thì BT-04 huỷ. Ảnh đã tải vào _trash, BT-02 xoá hẳn sau 7 ngày.','batch bpg pg bdr drive']]],
 del:['Xoá ảnh',[['Người dùng bấm xoá','Trang, khung, chapter hoặc cả dự án.','fe http main'],['Main cập nhật DB','Chapter và dự án chỉ được đánh dấu đã xoá.','main mpg pg'],['Ảnh vào _trash','Chưa mất: khôi phục dự án trong 7 ngày thì ảnh về chỗ cũ.','main mdr drive'],['Quá 7 ngày, BT-02 xoá hẳn','2h sáng: xoá trên Drive trước, rồi xoá dữ liệu trong DB. Không khôi phục được nữa.','batch bdr drive bpg pg']]],
 stuck:['BT-04: task kẹt',[['Mỗi phút tìm task kẹt','Worker im lặng 10 phút, chạy quá 6 tiếng, hoặc chờ quá 30 phút không ai nhận.','batch bpg pg'],['Tìm nguyên nhân','Hỏi Redis và worker: worker tắt, worker đang bận, hay tin nhắn bị mất. Worker chỉ đang bận thì task được chờ tiếp.','batch redis'],['Đóng task và ghi lý do','Ghi ai đóng, mã lỗi và lý do vào task, rồi mở khoá chapter.','batch bpg pg'],['Tự chạy lại một lần','Chỉ khi mất worker hoặc mất tin nhắn: tạo task mới và gửi lại vào hàng đợi.','batch bpg pg redis']]],
@@ -494,7 +518,7 @@ for(const e of edges)for(const l of [...e.querySelectorAll('path,line')]){const 
 
 let opened=null, flow=null, at=0, timer=null;
 const light=ids=>{arch.classList.toggle('focus',!!ids);for(const g of [...nodes,...edges])g.classList.toggle('on',!!ids&&ids.has(g.dataset.n||g.dataset.e))};
-const around=n=>{const ids=new Set([n]);for(const e of edges){const l=e.dataset.links.split(' ');if(!l.includes(n))continue;ids.add(e.dataset.e);for(const x of l)if(!(/^(panel|ocr)$/.test(n)&&/^(panel|ocr)$/.test(x)))ids.add(x)}return ids};
+const around=n=>{const ids=new Set([n]);for(const e of edges){const l=e.dataset.links.split(' ');if(!l.includes(n))continue;ids.add(e.dataset.e);for(const x of l)if(!(/^(panel|ocr|character)$/.test(n)&&/^(panel|ocr|character)$/.test(x)))ids.add(x)}return ids};
 // Trạng thái nền khi không rê chuột: luồng đang xem > khối đang mở > bình thường
 const rest=()=>light(flow?new Set(FLOWS[flow][1][at][2].split(' ')):opened?around(opened):null);
 const showTip=(html,x,y)=>{tip.innerHTML=html;tip.hidden=false;const r=tip.getBoundingClientRect();tip.style.left=Math.max(8,Math.min(x+14,innerWidth-r.width-8))+'px';tip.style.top=(y+18+r.height>innerHeight?Math.max(8,y-r.height-12):y+18)+'px'};
@@ -542,7 +566,7 @@ $('play').onclick=()=>{if(timer){pause();draw()}else{if(at===FLOWS[flow][1].leng
 document.querySelectorAll('ol.steps li').forEach((li,i)=>{const b=document.createElement('button');b.className='see';b.textContent='Xem trên sơ đồ';
  b.onclick=()=>{const [f,k]=i<8?['cut',i]:i===8?['stuck',0]:['del',2];start(f,k,false);$('flows').scrollIntoView({block:'start',behavior:matchMedia('(prefers-reduced-motion:reduce)').matches?'auto':'smooth'})};li.append(b)});
 // Bảng service: bấm tên để mở chi tiết
-const ROWS={'Web (FE)':'fe','api (Main)':'main',postgres:'pg',redis:'redis','worker-panel':'panel','worker-panel-api':'panel','worker-ocr':'ocr','worker-ocr-api':'ocr',batch:'batch'};
+const ROWS={'Web (FE)':'fe','api (Main)':'main',postgres:'pg',redis:'redis','worker-panel':'panel','worker-panel-api':'panel','worker-ocr':'ocr','worker-ocr-api':'ocr','worker-character':'character',batch:'batch'};
 for(const td of document.querySelectorAll('tbody td:first-child')){const n=ROWS[td.textContent];if(!n)continue;const b=document.createElement('button');b.className='svc';b.textContent=td.textContent;b.onclick=()=>open(n,b);td.replaceChildren(b)}
 }
 </script>
@@ -552,7 +576,7 @@ for(const td of document.querySelectorAll('tbody td:first-child')){const n=ROWS[
 <section class="band" id="db">
 <div class="wrap">
 <h1>Các bảng trong PostgreSQL</h1>
-<p class="lead">Đang có 20 bảng, 268 trường. Rê chuột vào một bảng để thấy các bảng nối với nó, bấm vào để xem bảng dùng làm gì, ai ghi, khi nào bị xoá và ý nghĩa từng trường.</p>
+<p class="lead">Đang có 22 bảng, 304 trường. Rê chuột vào một bảng để thấy các bảng nối với nó, bấm vào để xem bảng dùng làm gì, ai ghi, khi nào bị xoá và ý nghĩa từng trường.</p>
 <figure style="margin-bottom:28px">
 <p class="hint">Mũi tên đi từ bảng con tới bảng nó thuộc về, ví dụ nhiều trang thuộc một chapter. Rê chuột để làm nổi các bảng nối với nhau, bấm vào bảng để xem từng trường. Dấu ↻ là trường trỏ tới dòng khác trong chính bảng đó.</p>
 <div class="flows"><button class="btn" id="era" aria-pressed="false">Hiện cả đường nối phụ</button></div>
@@ -572,6 +596,7 @@ for(const td of document.querySelectorAll('tbody td:first-child')){const n=ROWS[
 <tr><td>Chapter</td><td>Một dự án không có hai chapter gốc cùng số, trừ chapter đã xoá. Mã hiển thị như <code>1-C001</code> do trigger cấp và không trùng trong dự án.</td></tr>
 <tr><td>Trang, khung</td><td>Một chapter không có hai trang cùng số. Khung phải có chiều rộng và chiều cao lớn hơn 0.</td></tr>
 <tr><td>Từ điển</td><td>Mỗi từ gốc chỉ có một cách thay trong một dự án.</td></tr>
+<tr><td>Nhân vật</td><td>Tên không trùng trong một dự án, không phân biệt hoa thường. Một câu thoại không thể vừa có nhân vật nói vừa là người qua đường. Độ chắc chắn nằm trong khoảng 0 đến 1.</td></tr>
 <tr><td>Tác vụ, batch</td><td>Mỗi task chỉ được chạy lại một lần. Mỗi batch chỉ có một lượt cho một mốc giờ.</td></tr>
 <tr><td>Kho lưu trữ</td><td>Mỗi file trên Drive chỉ có một dòng. Mỗi nhà cung cấp chỉ có một liên kết.</td></tr>
 <tr><td>Nhật ký</td><td>Trigger chặn sửa và xoá, chỉ BT-03 xoá được dòng quá 90 ngày.</td></tr>
@@ -590,10 +615,12 @@ const TABLES={"users":{"t":"Tài khoản","g":"acc","s":"Người dùng đăng n
 "project_members":{"t":"Thành viên dự án","g":"prj","s":"Ai đang ở trong dự án nào, vai trò gì.","c":[["project_id","số nguyên lớn","pr","projects","","Dự án nào."],["user_id","số nguyên lớn","pr","users","","Tài khoản nào. Mỗi người chỉ có một dòng trong một dự án."],["role","chữ","r","","member","<code>owner<\/code> chủ dự án, <code>member<\/code> thành viên."],["invited_by","số nguyên lớn","","users","","Ai mời vào."],["joined_at","ngày giờ","r","","thời điểm ghi","Vào dự án lúc nào."]],"d":"Dùng để kiểm tra quyền: có dòng ở đây thì xem được mọi chapter và tư liệu con của dự án. Không phân quyền theo từng chapter.","w":"Main ghi khi tạo dự án, nhận lời mời, chuyển chủ hoặc xoá thành viên.","x":"Bị xoá khi thành viên rời dự án, hoặc khi BT-02 xoá vật lý dự án."},
 "project_invitations":{"t":"Lời mời vào dự án","g":"prj","s":"Lời mời đang chờ và đã trả lời.","c":[["id","số nguyên lớn","pr","","","Mã số của dòng, DB tự tăng."],["project_id","số nguyên lớn","r","projects","","Mời vào dự án nào."],["invitee_user_id","số nguyên lớn","r","users","","Mời ai."],["invited_by","số nguyên lớn","r","users","","Ai mời."],["status","chữ","r","","pending","<code>pending<\/code> chờ trả lời, <code>accepted<\/code> đồng ý, <code>declined<\/code> từ chối, <code>revoked<\/code> đã thu hồi."],["expires_at","ngày giờ","","","","Hạn của lời mời. Hiện chưa dùng, luôn rỗng."],["created_at","ngày giờ","r","","thời điểm ghi","Tạo lúc nào."],["responded_at","ngày giờ","","","","Trả lời lúc nào."]],"d":"Lưu từng lời mời. Người được mời đồng ý thì mới có dòng trong project_members.","w":"Main ghi khi mời, thu hồi, đồng ý hoặc từ chối.","x":"Bị xoá khi BT-02 xoá vật lý dự án."},
 "project_glossaries":{"t":"Từ điển dự án","g":"prj","s":"Tên riêng, chiêu thức cần viết thống nhất.","c":[["id","số nguyên lớn","pr","","","Mã số của dòng, DB tự tăng."],["project_id","số nguyên lớn","r","projects","","Từ điển của dự án nào."],["term_source","chữ, tối đa 255","r","","","Từ gốc cần tìm. Không trùng trong cùng một dự án."],["term_target","chữ, tối đa 255","r","","","Cách viết đúng để thay vào."],["category","chữ, tối đa 64","r","","character","Nhóm: <code>character<\/code> nhân vật, <code>skill<\/code> chiêu thức, <code>location<\/code> địa danh, <code>general<\/code> chung."],["created_at","ngày giờ","r","","thời điểm ghi","Tạo lúc nào."],["updated_at","ngày giờ","r","","thời điểm ghi","Sửa lần cuối lúc nào."]],"d":"OCR đọc xong thì dò bảng này để sửa tên riêng về đúng cách viết của dự án.","w":"Main ghi khi người dùng thêm, sửa, xoá từ. worker-ocr chỉ đọc.","x":"Xoá thẳng khi người dùng xoá từ, hoặc khi BT-02 xoá vật lý dự án."},
-"chapters":{"t":"Chapter và tư liệu con","g":"cnt","s":"Tư liệu cha (chapter gốc) và tư liệu con nằm chung bảng này.","c":[["id","số nguyên lớn","pr","","","Mã số của dòng, DB tự tăng."],["project_id","số nguyên lớn","r","projects","","Thuộc dự án nào."],["chapter_number","số nguyên","r","","","Với cha: số chapter. Với con: số thứ tự trong cha."],["title","chữ","","","","Tiêu đề."],["status","chữ, tối đa 30","r","","draft","<code>draft<\/code> nháp hoặc chưa có ảnh, <code>ready<\/code> sẵn sàng, <code>processing<\/code> đang chạy cắt khung, <code>completed<\/code> xong, <code>error<\/code> lỗi. Bước chi tiết trên Web (đang cắt khung, đang đọc thoại…) được tính từ task và khung, không lưu ở đây."],["total_pages","số nguyên","r","","0","Số trang hiện có."],["storage_dir","chữ","","","","Mã thư mục của chapter trên Google Drive."],["created_by_id","số nguyên lớn","","users","","Ai tạo."],["deleted_at","ngày giờ","","","","Xoá mềm lúc nào. Rỗng là đang dùng."],["created_at","ngày giờ","r","","thời điểm ghi","Tạo lúc nào."],["updated_at","ngày giờ","r","","thời điểm ghi","Sửa lần cuối lúc nào."],["is_deleted","đúng / sai","r","","","Đã xoá hay chưa. PostgreSQL tự tính từ deleted_at."],["deleted_by","số nguyên lớn","","users","","Ai xoá."],["purge_started_at","ngày giờ","","","","BT-02 bắt đầu xoá vật lý, không khôi phục được nữa."],["child_seq","số nguyên","r","","0","Số mã tư liệu con đã cấp cho cha này. Mã đã cấp không dùng lại."],["parent_id","số nguyên lớn","","chapters","","Rỗng: tư liệu cha. Có giá trị: tư liệu con của chapter đó."],["display_id","chữ, tối đa 32","r","","","Mã hiển thị: cha <code>1<\/code>, con <code>1-C001<\/code>. Không trùng trong một dự án, không sửa."],["confirmed_at","ngày giờ","","","","Tư liệu con được chốt lúc nào. Rỗng là còn nháp. Chốt rồi thì không thêm bớt ảnh được."],["confirmed_by","số nguyên lớn","","users","","Ai chốt."]],"d":"Dòng có <b>parent_id rỗng là tư liệu cha<\/b>: giữ ảnh gốc. Dòng <b>có parent_id là tư liệu con<\/b>: bộ ảnh chọn từ cha để cắt khung và đọc thoại.","w":"Main ghi khi tạo, sửa, chốt, xoá. Worker trả status về <code>ready<\/code> khi cắt khung xong. Mã display_id do trigger trong DB cấp.","x":"Xoá mềm trước. Xoá cha thì các con bị xoá theo. Quá 7 ngày BT-02 xoá hẳn, con trước cha sau."},
+"characters":{"t":"Nhân vật","g":"prj","s":"Nhân vật của dự án, dùng chung cho mọi tư liệu con.","d":"Đặt tên một lần, các tư liệu con sau tự nhận ra. Xem tab Module 07.","w":"worker-character ghi nhân vật mới. Main ghi khi người dùng đặt tên, gộp, xoá.","x":"Xoá thẳng khi người dùng xoá hoặc gộp. Khi xoá, vùng và câu thoại của người đó thành \"Chưa rõ\".","c":[["id","số nguyên lớn","pr","","","Mã số của dòng, DB tự tăng."],["project_id","số nguyên lớn","r","projects","","Thuộc dự án nào."],["name","chữ, tối đa 255","r","","","Tên. Không trùng trong một dự án, không phân biệt hoa thường."],["is_named","đúng / sai","r","","false","Người dùng đã đặt tên chưa. Sai nghĩa là tên máy đặt, ví dụ \"Nhân vật 1\"."],["aliases","JSON","","","","Các tên gọi khác."],["gender","chữ, tối đa 16","r","","unknown","<code>unknown<\/code> chưa rõ, <code>male<\/code> nam, <code>female<\/code> nữ. Dùng để chọn giọng đọc."],["description","chữ","","","","Mô tả ngắn, đưa vào kịch bản."],["avatar_appearance_id","số nguyên lớn","","character_appearances","","Lần xuất hiện dùng làm ảnh đại diện."],["created_by_id","số nguyên lớn","","users","","Ai tạo. Rỗng là máy tạo."],["created_at","ngày giờ","r","","thời điểm ghi","Tạo lúc nào."],["updated_at","ngày giờ","r","","thời điểm ghi","Sửa lần cuối lúc nào."]]},
+"chapters":{"t":"Chapter và tư liệu con","g":"cnt","s":"Tư liệu cha (chapter gốc) và tư liệu con nằm chung bảng này.","c":[["id","số nguyên lớn","pr","","","Mã số của dòng, DB tự tăng."],["project_id","số nguyên lớn","r","projects","","Thuộc dự án nào."],["chapter_number","số nguyên","r","","","Với cha: số chapter. Với con: số thứ tự trong cha."],["title","chữ","","","","Tiêu đề."],["status","chữ, tối đa 30","r","","draft","<code>draft<\/code> nháp hoặc chưa có ảnh, <code>ready<\/code> sẵn sàng, <code>processing<\/code> đang chạy cắt khung, <code>completed<\/code> xong, <code>error<\/code> lỗi. Bước chi tiết trên Web (đang cắt khung, đang đọc thoại…) được tính từ task và khung, không lưu ở đây."],["total_pages","số nguyên","r","","0","Số trang hiện có."],["storage_dir","chữ","","","","Mã thư mục của chapter trên Google Drive."],["created_by_id","số nguyên lớn","","users","","Ai tạo."],["deleted_at","ngày giờ","","","","Xoá mềm lúc nào. Rỗng là đang dùng."],["created_at","ngày giờ","r","","thời điểm ghi","Tạo lúc nào."],["updated_at","ngày giờ","r","","thời điểm ghi","Sửa lần cuối lúc nào."],["is_deleted","đúng / sai","r","","","Đã xoá hay chưa. PostgreSQL tự tính từ deleted_at."],["deleted_by","số nguyên lớn","","users","","Ai xoá."],["purge_started_at","ngày giờ","","","","BT-02 bắt đầu xoá vật lý, không khôi phục được nữa."],["child_seq","số nguyên","r","","0","Số mã tư liệu con đã cấp cho cha này. Mã đã cấp không dùng lại."],["parent_id","số nguyên lớn","","chapters","","Rỗng: tư liệu cha. Có giá trị: tư liệu con của chapter đó."],["display_id","chữ, tối đa 32","r","","","Mã hiển thị: cha <code>1<\/code>, con <code>1-C001<\/code>. Không trùng trong một dự án, không sửa."],["confirmed_at","ngày giờ","","","","Tư liệu con được chốt lúc nào. Rỗng là còn nháp. Chốt rồi thì không thêm bớt ảnh được."],["confirmed_by","số nguyên lớn","","users","","Ai chốt."],["gate_a_approved_at","ngày giờ","","","","Nhân vật và người nói được duyệt (Gate A) lúc nào. Rỗng là chưa duyệt. Duyệt rồi thì khoá cả ba bước."],["gate_a_approved_by","số nguyên lớn","","users","","Ai duyệt Gate A."]],"d":"Dòng có <b>parent_id rỗng là tư liệu cha<\/b>: giữ ảnh gốc. Dòng <b>có parent_id là tư liệu con<\/b>: bộ ảnh chọn từ cha để cắt khung và đọc thoại.","w":"Main ghi khi tạo, sửa, chốt, xoá. Worker trả status về <code>ready<\/code> khi cắt khung xong. Mã display_id do trigger trong DB cấp.","x":"Xoá mềm trước. Xoá cha thì các con bị xoá theo. Quá 7 ngày BT-02 xoá hẳn, con trước cha sau."},
 "chapter_pages":{"t":"Trang ảnh","g":"cnt","s":"Từng trang truyện, thứ tự và file ảnh.","c":[["id","số nguyên lớn","pr","","","Mã số của dòng, DB tự tăng."],["chapter_id","số nguyên lớn","r","chapters","","Thuộc chapter hoặc tư liệu con nào."],["page_number","số nguyên","r","","","Số trang, từ 1. Không trùng trong một chapter."],["original_filename","chữ","r","","","Tên file lúc upload."],["file_path","chữ","r","","","Mã file trên Drive, dạng <code>gdrive:&lt;id&gt;<\/code>."],["file_size_bytes","số nguyên lớn","r","","","Dung lượng, tính bằng byte."],["width","số nguyên","r","","","Chiều rộng ảnh (pixel)."],["height","số nguyên","r","","","Chiều cao ảnh (pixel)."],["mime_type","chữ, tối đa 50","r","","","Định dạng ảnh, ví dụ <code>image/jpeg<\/code>."],["file_hash","chữ, tối đa 64","r","","","Dấu vân tay nội dung file. Hai ảnh giống hệt nhau có cùng giá trị."],["is_duplicate_hash","đúng / sai","r","","false","Ảnh này trùng nội dung với một ảnh đã có lúc upload."],["created_at","ngày giờ","r","","thời điểm ghi","Tạo lúc nào."],["panel_status","chữ, tối đa 16","","","","Kết quả cắt khung gần nhất: rỗng là chưa cắt, <code>ok<\/code> xong, <code>error<\/code> lỗi."],["panel_error","chữ","","","","Lý do cắt khung lỗi."],["source_page_id","số nguyên lớn","","chapter_pages","","Chỉ có ở tư liệu con: lấy từ trang nào của cha."]],"d":"Mỗi dòng là một trang trong một chapter hoặc tư liệu con. Trang của con là dòng riêng nhưng <b>dùng chung file ảnh<\/b> với trang của cha, không chép thêm file lên Drive.","w":"Main ghi khi hoàn tất lần tải ảnh, sắp lại trang, tạo tư liệu con. worker-panel ghi kết quả cắt khung.","x":"Xoá trang ở cha thì dòng mất ngay, ảnh vào _trash. Trang đang được tư liệu con dùng thì không xoá được."},
-"chapter_panels":{"t":"Khung tranh","g":"cnt","s":"Các khung cắt ra từ trang.","c":[["id","số nguyên lớn","pr","","","Mã số của dòng, DB tự tăng."],["chapter_id","số nguyên lớn","r","chapters","","Thuộc tư liệu con nào."],["chapter_page_id","số nguyên lớn","r","chapter_pages","","Cắt từ trang nào."],["panel_number","số nguyên","r","","","Số thứ tự khung trong cả tư liệu."],["panel_index_in_page","số nguyên","r","","","Số thứ tự khung trong trang."],["bbox_x","số nguyên","r","","","Mép trái của khung trên ảnh trang (pixel)."],["bbox_y","số nguyên","r","","","Mép trên của khung trên ảnh trang (pixel)."],["bbox_width","số nguyên","r","","","Chiều rộng khung (pixel)."],["bbox_height","số nguyên","r","","","Chiều cao khung (pixel)."],["image_path","chữ","","","","Mã file ảnh khung trên Drive, dạng <code>gdrive:&lt;id&gt;<\/code>."],["google_drive_file_id","chữ, tối đa 128","","","","Mã file Drive viết riêng, trường cũ. Hệ thống đang dùng image_path."],["is_full_page","đúng / sai","r","","false","Khung là cả trang."],["created_at","ngày giờ","r","","thời điểm ghi","Tạo lúc nào."],["updated_at","ngày giờ","r","","thời điểm ghi","Sửa lần cuối lúc nào."],["source","chữ, tối đa 32","r","","ai","Khung do ai tạo: <code>ai<\/code> máy cắt, <code>manual<\/code> người dùng vẽ hoặc sửa."],["polygon_points","JSON","","","","Các đỉnh của khung khi khung không phải hình chữ nhật. Rỗng thì dùng bbox."],["ocr_status","chữ, tối đa 16","","","","Kết quả đọc thoại gần nhất: rỗng là chưa đọc, <code>ok<\/code> xong, <code>error<\/code> lỗi."],["ocr_error","chữ","","","","Lý do đọc thoại lỗi."]],"d":"Mỗi dòng là một khung tranh: vị trí trên trang, ảnh đã cắt và kết quả đọc thoại. Chỉ có ở tư liệu con đã chốt.","w":"worker-panel ghi khi cắt tự động. Main ghi khi người dùng sửa hoặc vẽ khung tay. worker-ocr ghi ocr_status.","x":"Cắt lại trang thì khung cũ bị xoá và thay bằng khung mới, ảnh cũ vào _trash."},
-"panel_dialogues":{"t":"Lời thoại","g":"cnt","s":"Từng câu thoại đọc được trong khung.","c":[["id","số nguyên lớn","pr","","","Mã số của dòng, DB tự tăng."],["chapter_id","số nguyên lớn","r","chapters","","Thuộc tư liệu con nào."],["chapter_page_id","số nguyên lớn","r","chapter_pages","","Nằm ở trang nào."],["chapter_panel_id","số nguyên lớn","r","chapter_panels","","Nằm trong khung nào."],["dialogue_order","số nguyên","r","","1","Thứ tự đọc trong khung, từ 1."],["bbox_x","số nguyên","r","","","Mép trái của vùng chữ (pixel)."],["bbox_y","số nguyên","r","","","Mép trên của vùng chữ (pixel)."],["bbox_width","số nguyên","r","","","Chiều rộng vùng chữ (pixel)."],["bbox_height","số nguyên","r","","","Chiều cao vùng chữ (pixel)."],["polygon_points","JSON","","","","Các đỉnh của vùng chữ nếu không phải hình chữ nhật."],["kind","chữ, tối đa 32","r","","speech","Loại chữ: <code>speech<\/code> lời nói, <code>thought<\/code> suy nghĩ, <code>narration<\/code> lời dẫn, <code>sfx<\/code> âm thanh."],["source_text","chữ","r","","","Chữ OCR đọc được, chưa sửa."],["clean_text","chữ","r","","","Chữ đã sửa theo từ điển, người dùng sửa tiếp trên bản này."],["ocr_confidence","số thực","r","","1","Độ tin cậy của OCR, từ 0 đến 1."],["ocr_engine","chữ, tối đa 64","r","","ai","Đọc bằng gì, ví dụ <code>vietocr<\/code>. <code>manual<\/code> là người dùng tự nhập."],["created_at","ngày giờ","r","","thời điểm ghi","Tạo lúc nào."],["updated_at","ngày giờ","r","","thời điểm ghi","Sửa lần cuối lúc nào."]],"d":"Mỗi dòng là một câu thoại hoặc cụm chữ trong khung. Đây là kết quả người dùng sửa ở tab lời thoại.","w":"worker-ocr ghi khi đọc. Main ghi khi người dùng thêm, sửa, sắp lại.","x":"Mất theo khung khi cắt lại hoặc xoá khung. Đọc lại khung thì lời thoại cũ của khung được thay."},
+"chapter_panels":{"t":"Khung tranh","g":"cnt","s":"Các khung cắt ra từ trang.","c":[["id","số nguyên lớn","pr","","","Mã số của dòng, DB tự tăng."],["chapter_id","số nguyên lớn","r","chapters","","Thuộc tư liệu con nào."],["chapter_page_id","số nguyên lớn","r","chapter_pages","","Cắt từ trang nào."],["panel_number","số nguyên","r","","","Số thứ tự khung trong cả tư liệu."],["panel_index_in_page","số nguyên","r","","","Số thứ tự khung trong trang."],["bbox_x","số nguyên","r","","","Mép trái của khung trên ảnh trang (pixel)."],["bbox_y","số nguyên","r","","","Mép trên của khung trên ảnh trang (pixel)."],["bbox_width","số nguyên","r","","","Chiều rộng khung (pixel)."],["bbox_height","số nguyên","r","","","Chiều cao khung (pixel)."],["image_path","chữ","","","","Mã file ảnh khung trên Drive, dạng <code>gdrive:&lt;id&gt;<\/code>."],["google_drive_file_id","chữ, tối đa 128","","","","Mã file Drive viết riêng, trường cũ. Hệ thống đang dùng image_path."],["is_full_page","đúng / sai","r","","false","Khung là cả trang."],["created_at","ngày giờ","r","","thời điểm ghi","Tạo lúc nào."],["updated_at","ngày giờ","r","","thời điểm ghi","Sửa lần cuối lúc nào."],["source","chữ, tối đa 32","r","","ai","Khung do ai tạo: <code>ai<\/code> máy cắt, <code>manual<\/code> người dùng vẽ hoặc sửa."],["polygon_points","JSON","","","","Các đỉnh của khung khi khung không phải hình chữ nhật. Rỗng thì dùng bbox."],["ocr_status","chữ, tối đa 16","","","","Kết quả đọc thoại gần nhất: rỗng là chưa đọc, <code>ok<\/code> xong, <code>error<\/code> lỗi."],["ocr_error","chữ","","","","Lý do đọc thoại lỗi."],["character_status","chữ, tối đa 16","","","","Kết quả nhận diện nhân vật gần nhất: rỗng là chưa làm, <code>ok<\/code> xong, <code>error<\/code> lỗi."],["character_error","chữ","","","","Lý do nhận diện nhân vật lỗi."]],"d":"Mỗi dòng là một khung tranh: vị trí trên trang, ảnh đã cắt và kết quả đọc thoại. Chỉ có ở tư liệu con đã chốt.","w":"worker-panel ghi khi cắt tự động. Main ghi khi người dùng sửa hoặc vẽ khung tay. worker-ocr ghi ocr_status.","x":"Cắt lại trang thì khung cũ bị xoá và thay bằng khung mới, ảnh cũ vào _trash."},
+"panel_dialogues":{"t":"Lời thoại","g":"cnt","s":"Từng câu thoại đọc được trong khung.","c":[["id","số nguyên lớn","pr","","","Mã số của dòng, DB tự tăng."],["chapter_id","số nguyên lớn","r","chapters","","Thuộc tư liệu con nào."],["chapter_page_id","số nguyên lớn","r","chapter_pages","","Nằm ở trang nào."],["chapter_panel_id","số nguyên lớn","r","chapter_panels","","Nằm trong khung nào."],["dialogue_order","số nguyên","r","","1","Thứ tự đọc trong khung, từ 1."],["bbox_x","số nguyên","r","","","Mép trái của vùng chữ (pixel)."],["bbox_y","số nguyên","r","","","Mép trên của vùng chữ (pixel)."],["bbox_width","số nguyên","r","","","Chiều rộng vùng chữ (pixel)."],["bbox_height","số nguyên","r","","","Chiều cao vùng chữ (pixel)."],["polygon_points","JSON","","","","Các đỉnh của vùng chữ nếu không phải hình chữ nhật."],["kind","chữ, tối đa 32","r","","speech","Loại chữ: <code>speech<\/code> lời nói, <code>thought<\/code> suy nghĩ, <code>narration<\/code> lời dẫn, <code>sfx<\/code> âm thanh."],["source_text","chữ","r","","","Chữ OCR đọc được, chưa sửa."],["clean_text","chữ","r","","","Chữ đã sửa theo từ điển, người dùng sửa tiếp trên bản này."],["ocr_confidence","số thực","r","","1","Độ tin cậy của OCR, từ 0 đến 1."],["ocr_engine","chữ, tối đa 64","r","","ai","Đọc bằng gì, ví dụ <code>vietocr<\/code>. <code>manual<\/code> là người dùng tự nhập."],["created_at","ngày giờ","r","","thời điểm ghi","Tạo lúc nào."],["updated_at","ngày giờ","r","","thời điểm ghi","Sửa lần cuối lúc nào."],["speaker_character_id","số nguyên lớn","","characters","","Nhân vật nói câu này. Rỗng là \"Chưa rõ\"."],["speaker_is_extra","đúng / sai","r","","false","Người qua đường nói, không cần đặt tên. Không đi cùng speaker_character_id."],["speaker_confidence","số thực","","","","Độ chắc chắn khi máy đoán người nói, từ 0 đến 1."],["speaker_assigned_by","chữ, tối đa 16","","","","Ai gán người nói: <code>ai<\/code> hoặc <code>user<\/code>."]],"d":"Mỗi dòng là một câu thoại hoặc cụm chữ trong khung. Đây là kết quả người dùng sửa ở tab lời thoại.","w":"worker-ocr ghi khi đọc. Main ghi khi người dùng thêm, sửa, sắp lại.","x":"Mất theo khung khi cắt lại hoặc xoá khung. Đọc lại khung thì lời thoại cũ của khung được thay."},
+"character_appearances":{"t":"Nhân vật trong khung","g":"cnt","s":"Mỗi lần một nhân vật xuất hiện trong khung.","d":"Vị trí đầu nhân vật trên ảnh khung và đó là ai. Ảnh cắt lấy từ ảnh khung bằng toạ độ, không tạo thêm file. Xem tab Module 07.","w":"worker-character sẽ ghi khi nhận diện. Main ghi khi người dùng vẽ thêm, gán, bỏ qua.","x":"Mất theo khung hoặc tư liệu con.","c":[["id","số nguyên lớn","pr","","","Mã số của dòng, DB tự tăng."],["chapter_id","số nguyên lớn","r","chapters","","Thuộc tư liệu con nào."],["chapter_panel_id","số nguyên lớn","r","chapter_panels","","Nằm trong khung nào."],["character_id","số nguyên lớn","","characters","","Là nhân vật nào. Rỗng là \"Chưa rõ\"."],["bbox_x","số nguyên","r","","","Mép trái của vùng (pixel trên ảnh khung)."],["bbox_y","số nguyên","r","","","Mép trên của vùng (pixel trên ảnh khung)."],["bbox_width","số nguyên","r","","","Chiều rộng vùng."],["bbox_height","số nguyên","r","","","Chiều cao vùng."],["detect_confidence","số thực","","","","Độ chắc chắn đây là một nhân vật, từ 0 đến 1."],["match_confidence","số thực","","","","Độ chắc chắn đây đúng là nhân vật đã gán, từ 0 đến 1."],["source","chữ, tối đa 16","r","","ai","Ai tạo vùng này: <code>ai<\/code> hoặc <code>user<\/code>."],["assigned_by","chữ, tối đa 16","","","","Ai gán nhân vật: <code>ai<\/code> hoặc <code>user<\/code>. Người dùng gán thì máy không ghi đè."],["is_ignored","đúng / sai","r","","false","Người qua đường hoặc vùng nhận nhầm, không cần gán."],["embedding","mảng số thực","","","","Dãy số mô tả ngoại hình, dùng để so hai nhân vật."],["embedding_model","chữ, tối đa 64","","","","Tính bằng model nào. Khác model thì không so với nhau."],["created_at","ngày giờ","r","","thời điểm ghi","Tạo lúc nào."],["updated_at","ngày giờ","r","","thời điểm ghi","Sửa lần cuối lúc nào."]]},
 "upload_sessions":{"t":"Lần tải ảnh","g":"cnt","s":"Mỗi lần bấm tải ảnh là một dòng, đang tải hay đã xong.","c":[["id","số nguyên lớn","pr","","","Mã số của dòng, DB tự tăng."],["chapter_id","số nguyên lớn","r","chapters","","Tải ảnh vào chapter nào."],["created_by","số nguyên lớn","","users","","Ai tải."],["new_chapter","đúng / sai","r","","","Chapter được tạo cùng lần tải này. Huỷ thì bỏ luôn chapter."],["total_files","số nguyên","r","","","Số ảnh người dùng đã chọn."],["status","chữ, tối đa 16","r","","active","<code>active<\/code> đang tải, <code>completed<\/code> xong, <code>cancelled<\/code> đã huỷ."],["closed_by","chữ, tối đa 16","","","","Ai huỷ: <code>user<\/code> người dùng, <code>BT-04<\/code> batch, <code>chapter_deleted<\/code> chapter bị xoá."],["last_seen_at","ngày giờ","r","","thời điểm ghi","Lần cuối trình duyệt báo còn đang tải (mỗi 30 giây)."],["created_at","ngày giờ","r","","thời điểm ghi","Tạo lúc nào."],["finished_at","ngày giờ","","","","Xong hoặc huỷ lúc nào."]],"d":"Giữ cho việc tải ảnh <b>được cả lượt hoặc không có gì<\/b>. Tải xong hết ảnh mới vào chapter; bỏ dở thì ảnh đã tải bị dọn.","w":"Main ghi khi bắt đầu, hoàn tất, huỷ. BT-04 huỷ lần tải mất liên lạc quá 15 phút.","x":"Xoá cùng chapter khi BT-02 xoá hẳn."},
 "upload_files":{"t":"Ảnh tạm đang tải","g":"cnt","s":"Ảnh đã lên Drive nhưng chưa vào chapter.","c":[["id","số nguyên lớn","pr","","","Mã số của dòng, DB tự tăng."],["session_id","số nguyên lớn","r","upload_sessions","","Thuộc lần tải nào."],["client_key","chữ, tối đa 64","r","","","Mã ảnh do trình duyệt đặt, để gửi lại không bị trùng."],["original_filename","chữ","r","","","Tên file lúc upload."],["file_path","chữ","r","","","Mã file trên Drive, dạng <code>gdrive:&lt;id&gt;<\/code>."],["file_size_bytes","số nguyên lớn","r","","","Dung lượng, tính bằng byte."],["width","số nguyên","r","","","Chiều rộng ảnh (pixel)."],["height","số nguyên","r","","","Chiều cao ảnh (pixel)."],["mime_type","chữ, tối đa 50","r","","","Định dạng ảnh, ví dụ <code>image/jpeg<\/code>."],["file_hash","chữ, tối đa 64","r","","","Dấu vân tay nội dung file, để nhận ra ảnh trùng."],["created_at","ngày giờ","r","","thời điểm ghi","Tạo lúc nào."]],"d":"Mỗi dòng là một ảnh của lần tải chưa xong. Hoàn tất thì thành trang trong chapter_pages và dòng này mất. Bình thường bảng này <b>gần như rỗng<\/b>.","w":"Main ghi khi nhận từng ảnh.","x":"Main xoá khi hoàn tất. Lần tải bị huỷ thì BT-04 chuyển file vào _trash rồi xoá dòng."},
 "material_files":{"t":"Danh mục file","g":"sto","s":"Mọi file trên Drive kèm dung lượng, định dạng.","c":[["id","số nguyên lớn","pr","","","Mã số của dòng, DB tự tăng."],["project_id","số nguyên lớn","r","projects","","File của dự án nào."],["chapter_id","số nguyên lớn","","chapters","","File của chapter nào."],["storage_ref","chữ, tối đa 255","ur","","","Mã file trên Drive, trùng với file_path của trang hoặc image_path của khung."],["media_type","chữ, tối đa 16","r","","","Loại file: <code>image<\/code>, <code>video<\/code>, <code>audio<\/code>, <code>other<\/code>. Hiện mới có ảnh."],["role","chữ, tối đa 16","r","","","File dùng làm gì: <code>page<\/code> ảnh trang, <code>panel<\/code> ảnh khung."],["mime_type","chữ, tối đa 64","","","","Định dạng, ví dụ <code>image/png<\/code>."],["size_bytes","số nguyên lớn","","","","Dung lượng (byte)."],["width","số nguyên","","","","Chiều rộng (pixel)."],["height","số nguyên","","","","Chiều cao (pixel)."],["duration_ms","số nguyên lớn","","","","Độ dài video hoặc âm thanh (mili giây). Để dành cho module sau."],["file_hash","chữ, tối đa 64","","","","Dấu vân tay nội dung file."],["status","chữ, tối đa 16","r","","active","<code>active<\/code> đang dùng, <code>trashed<\/code> ở thùng rác, <code>missing<\/code> DB có nhưng Drive không còn."],["trashed_at","ngày giờ","","","","Vào thùng rác lúc nào."],["last_seen_at","ngày giờ","","","","Lần cuối BT-01 thấy file trên Drive."],["created_at","ngày giờ","r","","thời điểm ghi","Tạo lúc nào."],["updated_at","ngày giờ","r","","thời điểm ghi","Sửa lần cuối lúc nào."]],"d":"Sổ kiểm kê file. Mỗi file trên Drive một dòng, dùng để tính dung lượng và phát hiện file bị mất. File dùng chung giữa cha và con chỉ tính một lần.","w":"Main và worker ghi khi tạo file. BT-01 đối chiếu với Drive lúc 1h sáng.","x":"BT-02 xoá khi file bị xoá hẳn. BT-01 bỏ dòng khi không còn ai dùng và Drive cũng không còn file."},
@@ -653,8 +680,8 @@ dlg.addEventListener('keydown',e=>{if(e.key==='Escape')e.stopPropagation()});
 {const W=220,X=[24,336,648,956],svg=$('er'),pos={};
 const COLS=[
  [['users','id','username','system_role','created_by ↻'],['refresh_tokens','user_id','token_hash','replaced_by_id ↻'],['storage_connections','provider','connected_by']],
- [['projects','id','name','owner_id','chapter_seq'],['project_members','project_id','user_id','role'],['project_invitations','project_id','invitee_user_id','status'],['project_glossaries','project_id','term_source','term_target']],
- [['chapters','id','project_id','parent_id ↻','display_id'],['chapter_pages','chapter_id','source_page_id ↻','file_path'],['chapter_panels','chapter_page_id','panel_number','image_path'],['panel_dialogues','chapter_panel_id','dialogue_order','clean_text']],
+ [['projects','id','name','owner_id','chapter_seq'],['project_members','project_id','user_id','role'],['project_invitations','project_id','invitee_user_id','status'],['project_glossaries','project_id','term_source','term_target'],['characters','project_id','name','is_named']],
+ [['chapters','id','project_id','parent_id ↻','display_id'],['chapter_pages','chapter_id','source_page_id ↻','file_path'],['chapter_panels','chapter_page_id','panel_number','image_path'],['panel_dialogues','chapter_panel_id','speaker_character_id','clean_text'],['character_appearances','chapter_panel_id','character_id','source']],
  [['pipeline_tasks','task_id','chapter_id','status','retry_of ↻'],['pipeline_task_events','task_pk','event','message'],['material_files','project_id','chapter_id','storage_ref'],['upload_sessions','chapter_id','created_by','status'],['upload_files','session_id','client_key','file_path']]];
 let svgH=0;
 COLS.forEach((col,i)=>{let y=56;for(const [n,...f] of col){const h=62+f.length*18;pos[n]={x:X[i],y,h,f,r:X[i]+W,c:X[i]+W/2,b:y+h};y+=h+38}svgH=Math.max(svgH,y)});
@@ -672,6 +699,11 @@ const E=[
  ['project_members','projects',up('project_members','projects')],
  ['project_invitations','projects',`M${P.project_invitations.r} ${mid('project_invitations')}H${P.projects.r+20}V${P.projects.y+100}H${P.projects.r+2}`],
  ['project_glossaries','projects',`M${P.project_glossaries.r} ${mid('project_glossaries')}H${P.projects.r+20}V${P.projects.y+100}H${P.projects.r+2}`],
+ ['characters','projects',`M${P.characters.r} ${mid('characters')}H${P.projects.r+20}V${P.projects.y+100}H${P.projects.r+2}`],
+ ['panel_dialogues','characters',`M${P.panel_dialogues.x} ${P.panel_dialogues.y+75}H${P.characters.r+34}V${P.characters.y+30}H${P.characters.r+2}`],['character_appearances','characters',side('character_appearances','characters',90)],
+ ['characters','character_appearances',`M${P.characters.c} ${P.characters.b}V${P.character_appearances.b-14}H${P.character_appearances.x-2}`,1],
+ ['characters','users',`M${P.characters.x} ${mid('characters')}H${P.users.r+20}V${P.users.y+100}H${P.users.r+2}`,1],
+ ['character_appearances','chapter_panels',left('character_appearances','chapter_panels',22,40,60)],['character_appearances','chapters',left('character_appearances','chapters',40,25,100),1],
  ['chapter_pages','chapters',up('chapter_pages','chapters')],['chapter_panels','chapter_pages',up('chapter_panels','chapter_pages')],['panel_dialogues','chapter_panels',up('panel_dialogues','chapter_panels')],
  ['pipeline_task_events','pipeline_tasks',up('pipeline_task_events','pipeline_tasks')],['material_files','chapters',trunk('material_files','chapters',44,100)],['upload_sessions','chapters',trunk('upload_sessions','chapters',44,100)],['upload_files','upload_sessions',up('upload_files','upload_sessions')],
  ['upload_sessions','users',`M${P.upload_sessions.r} ${mid('upload_sessions')}H${P.upload_sessions.r+20}V14H${P.users.c-30}V${P.users.y-2}`,1],
@@ -868,6 +900,7 @@ $('era').onclick=e=>{const v=svg.classList.toggle('all');e.currentTarget.setAttr
   <div class="note"><h3>Mọi khung đều lỗi, hoặc bấm Huỷ</h3><p>Không ghi đè gì, lời thoại hiện có còn nguyên.</p></div>
   <div class="note"><h3>"Cần xem lại"</h3><p>Câu có độ tin cậy dưới 80% được đánh dấu để người dùng đối chiếu với ảnh. Hay sai nhất là dấu của chữ in hoa, ví dụ LẤM và LẮM.</p></div>
   <div class="note warn"><h3>Bắt đầu đọc thoại là khoá cắt khung</h3><p>Khung không sửa được nữa (D090). Vì vậy nên xem kỹ khung ở bước 1 trước khi bấm nhận diện.</p></div>
+  <div class="note warn"><h3>Sang bước nhân vật là khoá bong bóng</h3><p>Không quét lại, thêm, xoá, di chuyển câu thoại hay đổi thứ tự khung (D093). Vẫn sửa được chữ và loại câu. Duyệt nhân vật rồi thì khoá hết, xem tab Module 07.</p></div>
 </div>
 </div>
 </section>
@@ -945,10 +978,143 @@ $('era').onclick=e=>{const v=svg.classList.toggle('all');e.currentTarget.setAttr
 </section>
 </div>
 <!--/m06-->
+<!--m07-->
+<div class="pane" id="pane-m07" role="tabpanel" aria-labelledby="tab-m07" tabindex="-1" hidden>
+<section class="band">
+<div class="wrap">
+<h1>Module 07: ai có trong khung, ai nói câu nào</h1>
+<p class="lead">Đây là bước 3 của tư liệu con. Đầu vào là ảnh khung và lời thoại đã đọc xong. Đầu ra là danh sách nhân vật của dự án, vị trí từng người trong khung và người nói của từng câu. <b>worker-character</b> chạy bằng CPU trên máy, không gửi ảnh ra ngoài.</p>
+<button class="btn" data-flow="char">Xem luồng này chạy trên sơ đồ hạ tầng</button>
+</div>
+</section>
+
+<section class="band dark">
+<div class="wrap">
+<h2>Máy làm gì khi bấm "Nhận diện nhân vật"</h2>
+<ol class="mflow">
+  <li><b>Tìm đầu nhân vật</b><span>Trong từng khung. Vùng bị bong bóng che từ nửa trở lên thì bỏ.</span></li>
+  <li><b>Lấy đặc trưng</b><span>Mỗi cái đầu thành một dãy số mô tả ngoại hình. Đầu nhỏ hơn 40 px vẫn lưu nhưng không đem so.</span></li>
+  <li><b>So với người đã biết</b><span>Đủ giống một nhân vật của dự án thì gán luôn. Giống hai người ngang nhau thì để "Chưa rõ".</span></li>
+  <li><b>Gom người lạ</b><span>Các đầu giống nhau thành "Nhân vật 1", "Nhân vật 2"… Chỉ xuất hiện một lần thì để "Chưa rõ".</span></li>
+  <li><b>Đoán người nói</b><span>Câu thoại, suy nghĩ: chọn người gần bong bóng nhất. Hai người gần ngang nhau thì "Chưa rõ".</span></li>
+  <li><b>Lưu một lần</b><span>Tìm xong khung nào thì Web hiện khung đó, xong hết mới ghi vào DB.</span></li>
+</ol>
+</div>
+</section>
+
+<section class="band">
+<div class="wrap">
+<h2>Quy tắc chính</h2>
+<div class="grid2">
+  <div class="note"><h3>Nhân vật dùng chung cả dự án</h3><p>Đặt tên một lần. Tư liệu con sau tự nhận ra, dựa trên các ảnh bạn đã xác nhận hoặc nằm trong bản đã duyệt.</p></div>
+  <div class="note"><h3>Máy không ghi đè phần bạn sửa</h3><p>Chạy lại thì tên, vùng, người nói bạn đã chọn còn nguyên. Chỉ phần máy tự làm được làm lại.</p></div>
+  <div class="note"><h3>Tách nhầm tốt hơn gộp nhầm</h3><p>Một người có thể bị tách thành 2, 3 nhóm, ví dụ lúc đội mũ hay quay lưng. Bấm Gộp là xong.</p></div>
+  <div class="note"><h3>Sửa vùng thì máy đoán lại người nói</h3><p>Chỉ trong khung đó, và chỉ với câu bạn chưa tự chọn.</p></div>
+</div>
+</div>
+</section>
+
+<section class="band">
+<div class="wrap">
+<h2>Trạng thái, khoá và lỗi</h2>
+<ul class="chips" aria-label="Trạng thái từng khung"><li class="ok">Thành công</li><li>Chờ</li><li class="bad">Lỗi</li><li class="run">Đang nhận diện</li></ul>
+<table class="stack">
+<thead><tr><th>Thao tác</th><th>Đang ở bước 3</th><th>Đã duyệt</th></tr></thead>
+<tbody>
+<tr><td>Quét lại khung, thêm, xoá, di chuyển bong bóng</td><td>Khoá</td><td>Khoá</td></tr>
+<tr><td>Sửa chữ, đổi loại câu</td><td>Được</td><td>Khoá</td></tr>
+<tr><td>Sửa nhân vật trong khung, người nói</td><td>Được</td><td>Khoá</td></tr>
+<tr><td>Đổi tên, mô tả, gộp nhân vật</td><td>Được</td><td>Được</td></tr>
+<tr><td>Xoá nhân vật</td><td>Được</td><td>Không, nếu đang dùng trong bản đã duyệt</td></tr>
+</tbody>
+</table>
+<div class="grid2" style="margin-top:16px">
+  <div class="note"><h3>Một vài khung lỗi</h3><p>Tự thử lại tối đa 3 lần. Vẫn lỗi thì giữ kết quả cũ, khung khác chạy tiếp. Có nút <b>Nhận diện lại … khung lỗi</b>.</p></div>
+  <div class="note"><h3>Mọi khung đều lỗi, hoặc bấm Huỷ</h3><p>Không ghi gì, kết quả cũ còn nguyên.</p></div>
+  <div class="note"><h3>Duyệt</h3><p>Hộp duyệt đếm câu chưa rõ người nói, câu cần xem lại, nhân vật chưa đặt tên. Vẫn duyệt được khi còn sót. Câu chưa rõ sẽ do người dẫn truyện kể lại.</p></div>
+  <div class="note"><h3>Bỏ duyệt</h3><p>Được, khi chưa sang bước viết kịch bản.</p></div>
+</div>
+</div>
+</section>
+
+<section class="band">
+<div class="wrap">
+<h2>Màn hình nhân vật</h2>
+<div class="grid2">
+  <div class="note"><h3>Theo khung</h3><p>Trái: danh sách khung, lọc được khung cần xem. Giữa: ảnh, mỗi người một màu, câu đang chọn có đường nối tới người nói. Phải: chọn người nói từng câu. Chuyển khung thì tự lưu.</p></div>
+  <div class="note"><h3>Theo nhân vật</h3><p>Mỗi nhân vật một thẻ. Mở ra thấy mọi ảnh của người đó để chuyển, tách, bỏ qua. Đổi tên, giới tính, ảnh đại diện, gộp hai nhân vật.</p></div>
+</div>
+<h3 class="sub3">Phím tắt</h3>
+<dl class="keys">
+  <div><dt><kbd>1</kbd> đến <kbd>9</kbd></dt><dd>Chọn nhân vật cho câu hoặc vùng đang chọn</dd></div>
+  <div><dt><kbd>0</kbd></dt><dd>Chưa rõ</dd></div>
+  <div><dt><kbd>Tab</kbd></dt><dd>Sang câu kế, hết câu thì sang khung kế. <kbd>Shift</kbd> <kbd>Tab</kbd> lùi lại</dd></div>
+  <div><dt><kbd>Ctrl</kbd> <kbd>S</kbd></dt><dd>Lưu khung đang mở</dd></div>
+  <div><dt><kbd>Delete</kbd></dt><dd>Xoá vùng nhân vật đang chọn</dd></div>
+  <div><dt><kbd>Esc</kbd></dt><dd>Bỏ chọn, thôi vẽ</dd></div>
+</dl>
+</div>
+</section>
+
+<section class="band">
+<div class="wrap">
+<h2>Độ chính xác</h2>
+<p class="lead">Đo ngày 28/12/2026 bằng worker thật trên 60 khung của <code>1-C001</code>, CPU 4 luồng. Đáp án do Claude gán bằng mắt trên một chapter duy nhất, nên chỉ là ước lượng.</p>
+<table class="stack">
+<thead><tr><th>Đo</th><th>Kết quả</th></tr></thead>
+<tbody>
+<tr><td>Tìm thấy nhân vật nhìn rõ</td><td>Khoảng 86%</td></tr>
+<tr><td>Ảnh trong một nhóm đúng cùng một người</td><td>93%</td></tr>
+<tr><td>Người nói đúng, trên câu máy có gán</td><td>79% (44 / 56 câu)</td></tr>
+<tr><td>Thời gian mỗi khung</td><td>Trung bình 4,7 giây, khung đông người tới 15 giây</td></tr>
+<tr><td>Bộ nhớ</td><td>Khoảng 1,5 GB RAM, không dùng GPU</td></tr>
+</tbody>
+</table>
+<table class="stack" style="margin-top:16px">
+<thead><tr><th>Biến trong <code>worker-character</code></th><th>Mặc định</th><th>Dùng để</th></tr></thead>
+<tbody>
+<tr><td><code>CHARACTER_CONCURRENCY</code></td><td>1</td><td>Số task cùng lúc. Mỗi task nạp riêng một bộ model</td></tr>
+<tr><td><code>CHARACTER_THREADS</code></td><td>4</td><td>Số luồng CPU cho mỗi task</td></tr>
+</tbody>
+</table>
+</div>
+</section>
+
+<section class="band">
+<div class="wrap">
+<h2>API và file code</h2>
+<p class="lead">Mọi đường dẫn bắt đầu bằng <code>/api/v1</code>. Nhận diện lại một khung đi hàng đợi nhanh, Main chờ tối đa 60 giây.</p>
+<table class="stack">
+<thead><tr><th>Việc</th><th>API</th></tr></thead>
+<tbody>
+<tr><td>Nhận diện cả tư liệu con, hoặc chỉ khung lỗi</td><td><code>POST /chapters/{id}/detect-characters</code></td></tr>
+<tr><td>Nhận diện lại một khung</td><td><code>POST /chapters/{id}/panels/{panel_id}/detect-characters</code></td></tr>
+<tr><td>Nhân vật của dự án</td><td><code>GET</code>, <code>POST /projects/{id}/characters</code></td></tr>
+<tr><td>Sửa, xoá, gộp nhân vật</td><td><code>PATCH</code>, <code>DELETE /characters/{id}</code>, <code>POST /characters/{id}/merge</code></td></tr>
+<tr><td>Mọi ảnh của một nhân vật</td><td><code>GET /characters/{id}/appearances</code></td></tr>
+<tr><td>Vùng nhân vật: xem, lưu một khung, gán nhiều ảnh</td><td><code>GET /chapters/{id}/appearances</code>, <code>PUT /chapters/{id}/panels/{panel_id}/appearances</code>, <code>POST /chapters/{id}/appearances/assign</code></td></tr>
+<tr><td>Gán người nói</td><td><code>PUT /chapters/{id}/speakers</code></td></tr>
+<tr><td>Duyệt, bỏ duyệt</td><td><code>POST</code>, <code>DELETE /chapters/{id}/gate-a</code></td></tr>
+</tbody>
+</table>
+<table class="stack" style="margin-top:16px">
+<thead><tr><th>Phần</th><th>File</th></tr></thead>
+<tbody>
+<tr><td>Tìm, so, gom nhân vật</td><td><code>worker-character/app/services/</code>: <code>vision.py</code>, <code>matching.py</code>, <code>recognizer.py</code></td></tr>
+<tr><td>Đoán người nói, ghi kết quả</td><td><code>shared/crt_shared/speaker_guess.py</code>, <code>character_store.py</code></td></tr>
+<tr><td>API</td><td><code>main/app/controllers/character_controller.py</code>, <code>main/app/services/character_service.py</code></td></tr>
+<tr><td>Màn hình</td><td><code>web/src/features/chapters/components/ChapterCharactersTab.tsx</code>, <code>CharacterFrameView.tsx</code>, <code>CharacterGalleryView.tsx</code></td></tr>
+<tr><td>Bảng dữ liệu</td><td><button class="fk" data-table="characters">characters, xem từng trường</button><button class="fk" data-table="character_appearances">character_appearances, xem từng trường</button></td></tr>
+</tbody>
+</table>
+</div>
+</section>
+</div>
+<!--/m07-->
 <script>
 {
 const $=id=>document.getElementById(id), tabs=[...document.querySelectorAll('#tabs [role=tab]')];
-// Tab nằm trong địa chỉ (#m05, #m06) nên gửi link là mở đúng tab
+// Tab nằm trong địa chỉ (#m05, #m06, #m07) nên gửi link là mở đúng tab
 function tab(k,push=true){if(!tabs.some(t=>t.dataset.p===k))k='infra';
  for(const t of tabs){const on=t.dataset.p===k;t.setAttribute('aria-selected',on);t.tabIndex=on?0:-1;$('pane-'+t.dataset.p).hidden=!on}$('tip').hidden=true;
  if(push){history.pushState(null,'','#'+k);scrollTo(0,0)}}

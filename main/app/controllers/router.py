@@ -4,6 +4,7 @@ from app.controllers import (
     audit_log_controller,
     auth_controller,
     chapter_controller,
+    character_controller,
     dialogue_controller,
     glossary_controller,
     health_controller,
@@ -32,6 +33,7 @@ v1_router.include_router(upload_controller.router)
 v1_router.include_router(material_controller.router)
 v1_router.include_router(panel_controller.router)
 v1_router.include_router(dialogue_controller.router)
+v1_router.include_router(character_controller.router)
 v1_router.include_router(glossary_controller.router)
 v1_router.include_router(task_controller.router)
 v1_router.include_router(storage_controller.router)

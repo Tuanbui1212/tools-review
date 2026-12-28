@@ -4,6 +4,7 @@ from app.models.audit_log import AuditLog
 from app.models.batch_run import BatchRun
 from app.models.chapter import Chapter, ChapterPage
 from app.models.chapter_panel import ChapterPanel
+from app.models.character import Character, CharacterAppearance
 from app.models.material_file import MaterialFile, StorageDailyStat
 from app.models.panel_dialogue import PanelDialogue
 from app.models.pipeline_task import PipelineTask, PipelineTaskEvent
@@ -21,6 +22,8 @@ __all__ = [
     "Chapter",
     "ChapterPage",
     "ChapterPanel",
+    "Character",
+    "CharacterAppearance",
     "MaterialFile",
     "PanelDialogue",
     "PipelineTask",

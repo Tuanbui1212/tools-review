@@ -3,7 +3,7 @@ from collections.abc import Sequence
 from sqlalchemy import delete, select
 
 from app.models.chapter_panel import ChapterPanel
-from app.models.panel_dialogue import PanelDialogue
+from app.models.panel_dialogue import SPOKEN_KINDS, PanelDialogue
 from app.repositories.base import BaseRepository
 from app.schemas.dialogue import PanelDialogueItem
 
@@ -104,29 +104,41 @@ class PanelDialogueRepository(BaseRepository[PanelDialogue]):
         page_id: int,
         dialogues_data: list[PanelDialogueItem],
     ) -> Sequence[PanelDialogue]:
-        """Cập nhật toàn bộ các câu thoại của một panel cụ thể (từ Dialogue Studio)."""
-        # Xóa các thoại cũ của panel này
-        self.db.execute(delete(PanelDialogue).where(PanelDialogue.chapter_panel_id == panel_id))
-        self.db.flush()
+        """Cập nhật các câu thoại của một khung (từ Dialogue Studio), theo `id`.
 
-        for idx, item in enumerate(dialogues_data, start=1):
-            d = PanelDialogue(
-                chapter_id=chapter_id,
-                chapter_page_id=page_id,
-                chapter_panel_id=panel_id,
-                dialogue_order=item.dialogue_order if item.dialogue_order > 0 else idx,
-                bbox_x=item.bbox_x,
-                bbox_y=item.bbox_y,
-                bbox_width=item.bbox_width,
-                bbox_height=item.bbox_height,
-                polygon_points=item.polygon_points,
-                kind=item.kind,
-                clean_text=item.clean_text,
-                source_text=item.source_text if item.source_text is not None else item.clean_text,
-                ocr_confidence=item.ocr_confidence,
-                ocr_engine=item.ocr_engine,
-            )
-            self.db.add(d)
+        Câu đã có được sửa tại chỗ để giữ `id` và người nói (M07). Câu không có trong danh sách
+        gửi lên thì xoá; câu không có `id`, hoặc `id` không còn trong khung, thì tạo mới."""
+        rows = {d.id: d for d in self.list_by_panel(panel_id)}
+        for item in dialogues_data:
+            d = rows.pop(item.id, None) if item.id is not None else None
+            if d is None:
+                d = PanelDialogue(
+                    chapter_id=chapter_id,
+                    chapter_page_id=page_id,
+                    chapter_panel_id=panel_id,
+                    source_text=item.clean_text,
+                )
+                self.db.add(d)
+            d.dialogue_order = item.dialogue_order
+            d.bbox_x = item.bbox_x
+            d.bbox_y = item.bbox_y
+            d.bbox_width = item.bbox_width
+            d.bbox_height = item.bbox_height
+            if "polygon_points" in item.model_fields_set:
+                d.polygon_points = item.polygon_points
+            d.kind = item.kind
+            d.clean_text = item.clean_text
+            if item.source_text is not None:
+                d.source_text = item.source_text
+            d.ocr_confidence = item.ocr_confidence
+            d.ocr_engine = item.ocr_engine
+            if item.kind not in SPOKEN_KINDS:  # dẫn truyện, hiệu ứng: không có người nói
+                d.speaker_character_id = None
+                d.speaker_is_extra = False
+                d.speaker_confidence = None
+                d.speaker_assigned_by = None
+        for removed in rows.values():
+            self.db.delete(removed)
 
         self.db.commit()
         return self.list_by_panel(panel_id)

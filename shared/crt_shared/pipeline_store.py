@@ -83,6 +83,8 @@ TABLE_NAMES = (
     "pipeline_tasks",
     "pipeline_task_events",
     "material_files",
+    "characters",
+    "character_appearances",
 )
 
 _tables_cache: dict[str, dict[str, Table]] = {}
@@ -129,12 +131,15 @@ TASK_LABELS = {
     "ai.extract_single_page_dialogues": "Quét lời thoại một trang",
     "ai.extract_single_panel_dialogues": "Quét lời thoại một khung",
     "ai.ocr_box": "Đọc chữ một vùng",
+    "ai.detect_characters": "Nhận diện nhân vật",
+    "ai.detect_panel_characters": "Nhận diện nhân vật một khung",
 }
 # Số liệu worker trả về -> chữ trong nhật ký
 _RESULT_UNITS = (
     ("total_pages", "trang"),
     ("total_panels", "khung"),
     ("total_dialogues", "câu thoại"),
+    ("total_characters", "nhân vật"),
 )
 
 

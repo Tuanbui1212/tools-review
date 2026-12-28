@@ -15,6 +15,8 @@ CHILD_TABLES = (
     "project_members",
     "project_invitations",
     "project_glossaries",
+    "characters",
+    "character_appearances",
     "chapters",
     "chapter_pages",
     "chapter_panels",

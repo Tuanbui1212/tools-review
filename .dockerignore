@@ -5,6 +5,7 @@
 !main/
 !worker-panel/
 !worker-ocr/
+!worker-character/
 !worker-io/
 !worker-media/
 !batch/

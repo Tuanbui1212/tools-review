@@ -25,9 +25,9 @@ S11 Kiểm tra chất lượng tự động → xuất          ◆ Gate C
 | S1 | Tiếp nhận & chuẩn hoá ảnh | M05 | [xem](../../03-modules/M05-chapter-ingest/pipeline-s01-ingest.md) |
 | S2 | Đối chiếu với project | M05 | [xem](../../03-modules/M05-chapter-ingest/pipeline-s02-project-matching.md) |
 | S3 | Tách panel & thứ tự đọc | M06 | [xem](../../03-modules/M06-panel-detection/pipeline-s03-panel-detection.md) |
-| S4 | Nhận diện lời thoại | M07 | [xem](../../03-modules/M07-dialogue-ocr/pipeline-s04-ocr.md) |
-| S5 | Nhận diện nhân vật | M08 | [xem](../../03-modules/M08-character-recognition/pipeline-s05-character-recognition.md) |
-| S6 | Gắn kết dữ liệu | M08 | [xem](../../03-modules/M08-character-recognition/pipeline-s06-data-linking.md) |
+| S4 | Nhận diện lời thoại | M06 | [xem](../../03-modules/module-06-nhan-dien-loi-thoai-va-ocr.md) |
+| S5 | Nhận diện nhân vật | M07 | [xem](../../03-modules/module-07-nhan-dien-nhan-vat-va-gan-thoai.md) |
+| S6 | Gắn kết dữ liệu | M07 | [xem](../../03-modules/module-07-nhan-dien-nhan-vat-va-gan-thoai.md) |
 | S7 | Sinh kịch bản | M09 | [xem](../../03-modules/M09-script-generation/pipeline-s07-script-generation.md) |
 | S8 | Tạo giọng nói | M10 | [xem](../../03-modules/M10-voice-tts/pipeline-s08-tts.md) |
 | S9 | Dựng timeline | M11 | [xem](../../03-modules/M11-timeline-render/pipeline-s09-timeline.md) |

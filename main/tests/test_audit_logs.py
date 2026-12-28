@@ -29,6 +29,7 @@ from app.db.session import get_db
 from app.integrations import google_oauth
 from app.main import app
 from app.models.audit_log import AuditLog
+from app.schemas.chapter import ChapterRead, MaterialRead
 from app.services import storage_connection_service
 from app.services.project_service import ProjectService
 
@@ -566,6 +567,20 @@ def test_every_action_writes_exactly_one_readable_row(
     )
     assert row.detail == {"dialogues_before": 0, "dialogues_after": 1}
     dialogue_id = res.json()[0]["id"]
+    # Chapter ở đây là chapter gốc (conftest tắt ensure_studio) nên không đọc được như tư liệu con
+    monkeypatch.setattr(
+        "app.services.material_service.MaterialService.read",
+        lambda self, m: MaterialRead(
+            **ChapterRead.model_validate(m).model_dump() | {"parent_id": m.id},
+            stage="characters_done",
+            panels_locked=True,
+            dialogues_locked=True,
+            created_by_name=None,
+            panel_count=2,
+            dialogue_count=1,
+        ),
+    )
+    _character_steps(world, step, logs, c, p, d, panel, dialogue_id, of)
     res, _ = step(
         "POST",
         f"{c}/extract-dialogues",
@@ -667,6 +682,107 @@ def test_every_action_writes_exactly_one_readable_row(
     mapped = {a for spec in ROUTE_ACTIONS.values() for a in (spec.action, *spec.also)}
     assert mapped - produced == set()
     _assert_no_secret(world)
+
+
+def _character_steps(w, step, logs, c, p, d, panel, dialogue_id, of) -> None:
+    """Nhân vật, người nói, Gate A (M07). Xong thì trả chapter về trước bước 3."""
+
+    def run(sql: str) -> None:
+        session = next(app.dependency_overrides[get_db]())
+        session.execute(text(sql))
+        session.commit()
+        session.close()
+
+    chapter = ("chapter", str(w.cid), "Chapter 3")
+    run("UPDATE chapter_panels SET ocr_status = 'ok'")
+    res, row = step(
+        "POST",
+        f"{c}/detect-characters",
+        "character.detect_chapter",
+        f"Nhận diện nhân vật chapter 3 {of}",
+        target=chapter,
+    )
+    assert row.detail["panels"] == 2
+    w.call("POST", f"/tasks/{res.json()['task_id']}/cancel")
+    logs()
+    step(
+        "POST",
+        f"{d}/detect-characters",
+        "character.detect_panel",
+        f"Nhận diện nhân vật khung 1 của chapter 3 {of}",
+        target=panel,
+    )
+    run("UPDATE chapter_panels SET character_status = 'ok'")
+
+    ids = []
+    for name in ("Luffy", "Zoro"):
+        res, row = step(
+            "POST",
+            f"{p}/characters",
+            "character.create",
+            f"Thêm nhân vật “{name}” {of}",
+            status=201,
+            json={"name": name},
+        )
+        ids.append(res.json()["id"])
+        assert row.target_id == str(ids[-1])
+    luffy, zoro = ids
+    _, row = step(
+        "PATCH",
+        f"/characters/{luffy}",
+        "character.update",
+        f"Sửa nhân vật “Luffy” {of}",
+        json={"gender": "male"},
+        target=("character", str(luffy), "Luffy"),
+    )
+    assert row.detail["changes"] == {"gender": {"before": "unknown", "after": "male"}}
+    res, row = step(
+        "PUT",
+        f"{d}/appearances",
+        "character.update_panel",
+        f"Sửa nhân vật trong khung 1 của chapter 3 {of}",
+        json={"appearances": [BOX | {"character_id": zoro}]},
+        target=panel,
+    )
+    assert (row.detail["appearances_before"], row.detail["appearances_after"]) == (0, 1)
+    step(
+        "POST",
+        f"{c}/appearances/assign",
+        "character.assign",
+        f"Gán ảnh nhân vật của chapter 3 {of}",
+        json={"appearance_ids": [res.json()[0]["id"]], "action": "assign", "character_id": luffy},
+        target=chapter,
+    )
+    step(
+        "PUT",
+        f"{c}/speakers",
+        "character.set_speakers",
+        f"Gán người nói của chapter 3 {of}",
+        json={"speakers": [{"dialogue_id": dialogue_id, "character_id": luffy}]},
+        target=chapter,
+    )
+    step(
+        "POST",
+        f"/characters/{luffy}/merge",
+        "character.merge",
+        f"Gộp nhân vật “Zoro” vào “Luffy” {of}",
+        json={"source_id": zoro},
+    )
+    for method, action, verb in (
+        ("POST", "character.approve", "Duyệt"),
+        ("DELETE", "character.unapprove", "Bỏ duyệt"),
+    ):
+        message = f"{verb} nhân vật và lời thoại của chapter 3 {of}"
+        step(method, f"{c}/gate-a", action, message, target=chapter)
+    step(
+        "DELETE",
+        f"/characters/{luffy}",
+        "character.delete",
+        f"Xoá nhân vật “Luffy” {of}",
+        status=204,
+    )
+    run("DELETE FROM character_appearances")
+    run("UPDATE chapter_panels SET character_status = NULL, ocr_status = NULL")
 
 
 def _assert_no_secret(world) -> None:

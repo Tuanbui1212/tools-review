@@ -65,6 +65,7 @@ _MATERIAL = f"{_V1}/materials/{{chapter_id}}"
 _PROJECT = f"{_V1}/projects/{{project_id}}"
 _UPLOAD = f"{_V1}/uploads/{{upload_id}}"
 _USER = f"{_V1}/users/{{user_id}}"
+_CHARACTER = f"{_V1}/characters/{{character_id}}"
 _DRIVE_CALLBACK = RouteAction(
     "storage.connect", "Liên kết Google Drive", "storage", only_if_noted=True, log_401=True
 )
@@ -241,6 +242,55 @@ ROUTE_ACTIONS: dict[tuple[str, str], RouteAction] = {
     ("DELETE", f"{_CHAPTER}/dialogues/{{dialogue_id}}"): RouteAction(
         "dialogue.delete", "Xoá {target} của {chapter}{of_project}", "dialogue", "dialogue_id"
     ),
+    # --- nhân vật, người nói, Gate A (M07)
+    ("POST", f"{_PROJECT}/characters"): RouteAction(
+        "character.create", "Thêm nhân vật {target}{of_project}", "character"
+    ),
+    ("PATCH", _CHARACTER): RouteAction(
+        "character.update", "Sửa nhân vật {target}{of_project}", "character", "character_id"
+    ),
+    ("DELETE", _CHARACTER): RouteAction(
+        "character.delete", "Xoá nhân vật {target}{of_project}", "character", "character_id"
+    ),
+    ("POST", f"{_CHARACTER}/merge"): RouteAction(
+        "character.merge", "Gộp nhân vật khác vào {target}{of_project}", "character", "character_id"
+    ),
+    ("POST", f"{_CHAPTER}/detect-characters"): RouteAction(
+        "character.detect_chapter",
+        "Nhận diện nhân vật {target}{of_project}",
+        "chapter",
+        "chapter_id",
+    ),
+    ("POST", f"{_CHAPTER}/panels/{{panel_id}}/detect-characters"): RouteAction(
+        "character.detect_panel",
+        "Nhận diện nhân vật {target} của {chapter}{of_project}",
+        "panel",
+        "panel_id",
+    ),
+    ("PUT", f"{_CHAPTER}/panels/{{panel_id}}/appearances"): RouteAction(
+        "character.update_panel",
+        "Sửa nhân vật trong {target} của {chapter}{of_project}",
+        "panel",
+        "panel_id",
+    ),
+    ("POST", f"{_CHAPTER}/appearances/assign"): RouteAction(
+        "character.assign", "Gán ảnh nhân vật của {target}{of_project}", "chapter", "chapter_id"
+    ),
+    ("PUT", f"{_CHAPTER}/speakers"): RouteAction(
+        "character.set_speakers", "Gán người nói của {target}{of_project}", "chapter", "chapter_id"
+    ),
+    ("POST", f"{_CHAPTER}/gate-a"): RouteAction(
+        "character.approve",
+        "Duyệt nhân vật và lời thoại của {target}{of_project}",
+        "chapter",
+        "chapter_id",
+    ),
+    ("DELETE", f"{_CHAPTER}/gate-a"): RouteAction(
+        "character.unapprove",
+        "Bỏ duyệt nhân vật và lời thoại của {target}{of_project}",
+        "chapter",
+        "chapter_id",
+    ),
     # --- tác vụ, kho lưu trữ
     ("POST", f"{_V1}/tasks/{{task_id}}/cancel"): RouteAction(
         "task.cancel", "Huỷ {target}{of_project}", "task", "task_id"
@@ -372,7 +422,7 @@ def audit_changes(before: dict[str, Any], after: dict[str, Any]) -> dict[str, di
 
 # ------------------------------------------------------------ dựng câu mô tả
 
-_QUOTED_TARGETS = {"user", "project", "glossary", "storage"}
+_QUOTED_TARGETS = {"user", "project", "glossary", "character", "storage"}
 _NOUNS = {
     "chapter": "chapter",
     "page": "trang",

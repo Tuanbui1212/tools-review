@@ -53,6 +53,7 @@ class MaterialService:
                 **ChapterRead.model_validate(row.Chapter).model_dump(),
                 stage=_stage(row),
                 panels_locked=_dialogues_started(row) or _stage(row) == "reading_dialogues",
+                dialogues_locked=_characters_started(row) or _stage(row) == "detecting_characters",
                 created_by_name=row.created_by_name,
                 panel_count=row.panel_count,
                 dialogue_count=row.dialogue_count,
@@ -60,7 +61,7 @@ class MaterialService:
             result.setdefault(item.parent_id, []).append(item)
         return result
 
-    def _read(self, material: Chapter) -> MaterialRead:
+    def read(self, material: Chapter) -> MaterialRead:
         items = self.materials_of([material.parent_id])[material.parent_id]
         return next(m for m in items if m.id == material.id)
 
@@ -95,7 +96,7 @@ class MaterialService:
         self._fill(material, self._choose(parent, page_ids))
         self.db.commit()
         audit_note(pages=len(page_ids))
-        return self._read(material)
+        return self.read(material)
 
     def confirm(self, actor: User, material_id: int, page_ids: list[int]) -> MaterialRead:
         """Lưu lựa chọn đang có trên màn hình rồi chốt, trong cùng 1 transaction."""
@@ -106,7 +107,7 @@ class MaterialService:
         material.confirmed_by = actor.id
         self.db.commit()
         audit_note(pages=len(page_ids))
-        return self._read(material)
+        return self.read(material)
 
     # ------------------------------------------------------------------ nội bộ
 
@@ -152,7 +153,7 @@ class MaterialService:
         self._fill(material, chosen)
         self.db.commit()
         audit_note(display_id=material.display_id, pages=material.total_pages)
-        return self._read(material)
+        return self.read(material)
 
     def _choose(self, parent: Chapter, page_ids: list[int]) -> list[ChapterPage]:
         """Các trang được chọn, theo đúng thứ tự trang của cha."""
@@ -230,6 +231,7 @@ class MaterialService:
 _TASK_STAGES: dict[str, tuple[MaterialStage, MaterialStage]] = {
     "ai.extract_panels": ("cutting_panels", "panels_error"),
     "ai.extract_dialogues": ("reading_dialogues", "dialogues_error"),
+    "ai.detect_characters": ("detecting_characters", "characters_error"),
 }
 
 
@@ -243,6 +245,11 @@ def _stage(row) -> MaterialStage:
         return running
     if task_status == "error":
         return failed
+    if row.Chapter.gate_a_approved_at is not None:
+        return "gate_a_approved"
+    if _characters_started(row):
+        all_done = row.character_done == row.panel_count
+        return "characters_done" if all_done else "characters_partial"
     if not row.panel_count:
         return "ready"
     if not _dialogues_started(row):
@@ -253,3 +260,10 @@ def _stage(row) -> MaterialStage:
 def _dialogues_started(row) -> bool:
     """Đã có kết quả của bước 2: bước cắt khung bị khoá (giống ensure_panels_open)."""
     return bool(row.ocr_tried or row.dialogue_count)
+
+
+def _characters_started(row) -> bool:
+    """Đã có kết quả của bước 3: bước lời thoại bị khoá (giống dialogues_locked)."""
+    return bool(
+        row.character_tried or row.has_appearances or row.Chapter.gate_a_approved_at is not None
+    )

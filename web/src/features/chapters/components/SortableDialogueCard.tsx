@@ -21,6 +21,7 @@ interface Props {
   total: number;
   isSelected: boolean;
   canEdit: boolean;
+  canDelete?: boolean;
   kindOptions: Array<{ value: string; label: string }>;
   onSelect: () => void;
   onHover?: (hovering: boolean) => void;
@@ -40,6 +41,7 @@ export const SortableDialogueCard: React.FC<Props> = ({
   total,
   isSelected,
   canEdit,
+  canDelete = canEdit,
   kindOptions,
   onSelect,
   onHover,
@@ -188,7 +190,7 @@ export const SortableDialogueCard: React.FC<Props> = ({
             )}
 
             {/* Xóa thoại */}
-            {canEdit && (
+            {canDelete && (
               <Popconfirm
                 title="Xóa câu thoại này?"
                 onConfirm={onDelete}

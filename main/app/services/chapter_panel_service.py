@@ -31,7 +31,12 @@ from app.schemas.chapter_panel import (
 )
 from app.services.image_ingest_service import ImageIngestService
 from app.services.pipeline_task_service import PipelineTaskService
-from app.services.project_access import ProjectAccess, ensure_panels_open, lock_idle_chapter
+from app.services.project_access import (
+    ProjectAccess,
+    ensure_dialogues_open,
+    ensure_panels_open,
+    lock_idle_chapter,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -337,6 +342,7 @@ class ChapterPanelService:
     ) -> Sequence[ChapterPanel]:
         chapter, _ = self._ensure_chapter_edit_access(actor, chapter_id)
         lock_idle_chapter(self.db, chapter)
+        ensure_dialogues_open(self.db, chapter)
         audit_note(panels=len(panel_ids))
         try:
             return self.panel_repo.reorder_panels(chapter_id, panel_ids)
@@ -347,6 +353,7 @@ class ChapterPanelService:
         """Xóa một khung tranh thừa trong chapter."""
         chapter, _ = self._ensure_chapter_edit_access(actor, chapter_id)
         lock_idle_chapter(self.db, chapter)
+        ensure_dialogues_open(self.db, chapter)
         panel = self.panel_repo.get_by_id(panel_id)
         if not panel or panel.chapter_id != chapter_id:
             raise NotFoundError("panel_not_found", "Không tìm thấy khung tranh")

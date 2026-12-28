@@ -80,6 +80,8 @@ interface Props {
   chapter: Chapter;
   pages: ChapterPage[];
   canEdit: boolean;
+  /** Đã sang bước 3: chỉ còn sửa chữ, loại câu, thứ tự câu trong khung (D093) */
+  locked?: boolean;
   onDirtyChange?: (dirty: boolean) => void;
 }
 
@@ -95,7 +97,15 @@ const KIND_OPTIONS = [
   { value: "sfx", label: "⚪ Hiệu ứng (SFX)" },
 ];
 
-export const ChapterDialoguesTab: React.FC<Props> = ({ chapter, pages, canEdit, onDirtyChange }) => {
+export const ChapterDialoguesTab: React.FC<Props> = ({
+  chapter,
+  pages,
+  canEdit,
+  locked = false,
+  onDirtyChange,
+}) => {
+  // Quét lại, thêm, xoá, di chuyển bong bóng và khung
+  const canReshape = canEdit && !locked;
   const [selectedPanelId, setSelectedPanelId] = useState<number | null>(null);
   const [selectedDialogueIndex, setSelectedDialogueIndex] = useState<number | null>(null);
   // Câu đang rê chuột ở danh sách: bong bóng tương ứng trên ảnh sáng lên
@@ -894,7 +904,7 @@ export const ChapterDialoguesTab: React.FC<Props> = ({ chapter, pages, canEdit, 
     }
     const el = e.target as HTMLElement | null;
     const typing = !!el?.closest?.("input, textarea, select, [contenteditable='true'], .ant-select");
-    if (e.key === "Delete" && !e.repeat && !typing && selectedDialogueIndex !== null) {
+    if (canReshape && e.key === "Delete" && !e.repeat && !typing && selectedDialogueIndex !== null) {
       const removed = localDialogues[selectedDialogueIndex];
       if (!removed) return;
       e.preventDefault();
@@ -959,13 +969,13 @@ export const ChapterDialoguesTab: React.FC<Props> = ({ chapter, pages, canEdit, 
               Từ điển Thuật ngữ (Glossary)
             </Button>
 
-            {canEdit && failedPanels.length > 0 && (
+            {canReshape && failedPanels.length > 0 && (
               <Button danger disabled={isExtracting} onClick={handleRetryFailedPanels}>
                 Đọc lại {failedPanels.length} khung lỗi
               </Button>
             )}
 
-            {canEdit && (
+            {canReshape && (
               <Button
                 type="primary"
                 icon={<RobotOutlined />}
@@ -1086,7 +1096,7 @@ export const ChapterDialoguesTab: React.FC<Props> = ({ chapter, pages, canEdit, 
               Khung tranh ({panels.length})
             </span>
 
-            {canEdit && hasPanelOrderChanged ? (
+            {canReshape && hasPanelOrderChanged ? (
               <Space size={4}>
                 <Button size="small" onClick={handleResetPanelOrder}>
                   Huỷ
@@ -1144,7 +1154,7 @@ export const ChapterDialoguesTab: React.FC<Props> = ({ chapter, pages, canEdit, 
                       <Tag color="blue" style={{ margin: 0, fontSize: 10, padding: "0 6px" }}>
                         {pagePanels.length} khung
                       </Tag>
-                      {canEdit && (
+                      {canReshape && (
                         <Tooltip title={`Quét lại nhận diện OCR cho toàn bộ Trang ${page.page_number}`}>
                           <Button
                             size="small"
@@ -1192,7 +1202,7 @@ export const ChapterDialoguesTab: React.FC<Props> = ({ chapter, pages, canEdit, 
                             isSelected={panel.id === selectedPanelId}
                             dialogueCount={dialogueCountByPanel.get(panel.id) || 0}
                             chapterId={chapter.id}
-                            canEdit={canEdit}
+                            canEdit={canReshape}
                             index={idx}
                             totalInPage={pagePanels.length}
                             onSelect={() => void handleSelectPanel(panel.id)}
@@ -1227,7 +1237,7 @@ export const ChapterDialoguesTab: React.FC<Props> = ({ chapter, pages, canEdit, 
               onAddDialogue={handleAddBox}
               onUpdateDialogue={handleUpdateDialogueItem}
               onDeleteDialogue={handleDeleteDialogueItem}
-              canEdit={canEdit && !selectedLive}
+              canEdit={canReshape && !selectedLive}
               onRescanPanel={() => handleRescanPanel(activePanel.id, activePanel.panel_index_in_page)}
               isRescanningPanel={activePanel ? rescanningPanelId === activePanel.id : false}
               onRescanPage={activePage ? () => handleRescanPage(activePage.id, activePage.page_number) : undefined}
@@ -1325,7 +1335,7 @@ export const ChapterDialoguesTab: React.FC<Props> = ({ chapter, pages, canEdit, 
             {/* Dòng 2: Các nút thao tác Quét lại chữ & Lưu vị trí & thoại */}
             {canEdit && (
               <div style={{ display: "flex", justifyContent: "flex-end", alignItems: "center", gap: 6 }}>
-                {activePanel && (
+                {canReshape && activePanel && (
                   <Tooltip title={`Chỉ quét lại bong bóng thoại & nhận diện chữ trong Khung #${activePanel.panel_index_in_page}`}>
                     <Button
                       size="small"
@@ -1396,6 +1406,7 @@ export const ChapterDialoguesTab: React.FC<Props> = ({ chapter, pages, canEdit, 
                       total={localDialogues.length}
                       isSelected={selectedDialogueIndex === index}
                       canEdit={canEdit}
+                      canDelete={canReshape}
                       kindOptions={KIND_OPTIONS}
                       onSelect={() => setSelectedDialogueIndex(index)}
                       onHover={(on) => setHoveredDialogueIndex(on ? index : null)}
@@ -1416,7 +1427,7 @@ export const ChapterDialoguesTab: React.FC<Props> = ({ chapter, pages, canEdit, 
               </DndContext>
             )}
 
-            {canEdit && activePanel && (
+            {canReshape && activePanel && (
               <Button
                 type="dashed"
                 icon={<PlusOutlined />}
@@ -1443,7 +1454,12 @@ export const ChapterDialoguesTab: React.FC<Props> = ({ chapter, pages, canEdit, 
                 color: "var(--crt-muted)",
               }}
             >
-              <b>Tab</b> câu kế · <b>Ctrl+S</b> lưu · <b>Esc</b> rời ô chữ, rồi <b>Delete</b> xoá câu
+              <b>Tab</b> câu kế · <b>Ctrl+S</b> lưu
+              {canReshape && (
+                <>
+                  {" "}· <b>Esc</b> rời ô chữ, rồi <b>Delete</b> xoá câu
+                </>
+              )}
             </div>
           )}
         </div>

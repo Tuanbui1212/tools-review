@@ -874,7 +874,11 @@ def test_run_task_sync_limits_concurrent_waits(monkeypatch) -> None:
 
 
 def test_only_chapter_wide_tasks_lock_the_chapter() -> None:
-    """Chỉ task cắt khung / OCR cả chapter mới khoá chapter."""
+    """Chỉ task cắt khung / OCR / nhận diện nhân vật cả chapter mới khoá chapter."""
     from app.repositories.pipeline_task_repository import CHAPTER_LOCK_TASK_TYPES
 
-    assert set(CHAPTER_LOCK_TASK_TYPES) == {"ai.extract_panels", "ai.extract_dialogues"}
+    assert set(CHAPTER_LOCK_TASK_TYPES) == {
+        "ai.extract_panels",
+        "ai.extract_dialogues",
+        "ai.detect_characters",
+    }

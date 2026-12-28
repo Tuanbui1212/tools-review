@@ -1,6 +1,6 @@
 # Module 06: Nhận diện Lời thoại & OCR (Speech Bubble Detection & Text OCR)
 
-> **Trạng thái:** 🧪 **CHỜ NGHIỆM THU** (2026-12-26) — đã chốt model OCR chạy trên máy (2026-11-18, xem Q1/Q2 và mục 7)  
+> **Trạng thái:** ✅ **ĐÃ XONG** (chủ dự án nghiệm thu 2026-12-26, D092) — đã chốt model OCR chạy trên máy (2026-11-18, xem Q1/Q2 và mục 7)  
 > **Công đoạn Pipeline:** S4 (Bóc tách bong bóng thoại & Nhận diện văn bản OCR)  
 > **Phạm vi:** Worker OCR (`worker-ocr/`) + Main Backend API (`main/`) + Giao diện Web Dialogue Studio (`web/`)  
 > **Đầu vào:** Các mảnh ảnh panel đã được cắt chuẩn hóa từ **Module 05**  

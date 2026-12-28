@@ -121,7 +121,7 @@ def _run_task_sync(
         raise ServiceUnavailableError(
             "worker_timeout",
             f"Worker không phản hồi sau {int(timeout)} giây. "
-            "Kiểm tra worker-panel / worker-ocr đã chạy chưa.",
+            "Worker đang bận việc khác hoặc chưa chạy, hãy thử lại sau.",
         ) from exc
     except Exception as exc:
         task_logger.error(

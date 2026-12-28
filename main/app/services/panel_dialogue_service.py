@@ -24,10 +24,18 @@ from app.schemas.dialogue import (
     DialogueExtractRequest,
     OCRBoxRequest,
     OCRBoxResponse,
+    PanelDialogueItem,
     PanelDialoguesUpdate,
 )
 from app.services.pipeline_task_service import PipelineTaskService
-from app.services.project_access import ProjectAccess, lock_idle_chapter
+from app.services.project_access import (
+    ProjectAccess,
+    dialogues_locked,
+    ensure_dialogues_open,
+    ensure_not_approved,
+    lock_idle_chapter,
+    raise_dialogues_locked,
+)
 
 # Lần gọi đầu tiên worker có thể phải nạp model (vài giây), nên chờ rộng tay.
 SYNC_TIMEOUT_S = 60.0
@@ -81,6 +89,7 @@ class PanelDialogueService:
         chapter, project = self._ensure_chapter_edit_access(actor, chapter_id)
         # Khoá chapter + chặn chạy chồng (đang cắt khung / đang OCR) -> 409 chapter_busy
         lock_idle_chapter(self.db, chapter)
+        ensure_dialogues_open(self.db, chapter)
 
         panels = self.panel_repo.list_by_chapter(chapter.id)
         if not panels:
@@ -151,12 +160,19 @@ class PanelDialogueService:
     ) -> Sequence[PanelDialogue]:
         chapter, _ = self._ensure_chapter_edit_access(actor, chapter_id)
         lock_idle_chapter(self.db, chapter)
+        ensure_not_approved(chapter)
         panel = self.panel_repo.get_by_id(panel_id)
         if not panel or panel.chapter_id != chapter_id:
             raise NotFoundError("panel_not_found", "Không tìm thấy panel trong chapter")
+        sent = [d.id for d in data.dialogues if d.id is not None]
+        if len(sent) != len(set(sent)):
+            raise BadRequestError("duplicate_dialogue_ids", "Có câu thoại bị gửi lặp lại 2 lần")
+        current = self.dialogue_repo.list_by_panel(panel_id)
+        if dialogues_locked(self.db, chapter) and _boxes_changed(current, data.dialogues):
+            raise_dialogues_locked(chapter)
         audit_note(
             target_name=f"Khung {panel.panel_number}",
-            dialogues_before=len(self.dialogue_repo.list_by_panel(panel_id)),
+            dialogues_before=len(current),
             dialogues_after=len(data.dialogues),
         )
 
@@ -170,6 +186,7 @@ class PanelDialogueService:
     def delete_dialogue(self, actor: User, chapter_id: int, dialogue_id: int) -> None:
         chapter, _ = self._ensure_chapter_edit_access(actor, chapter_id)
         lock_idle_chapter(self.db, chapter)
+        ensure_dialogues_open(self.db, chapter)
         dialogue = self.dialogue_repo.get_by_id(dialogue_id)
         if not dialogue or dialogue.chapter_id != chapter_id:
             raise NotFoundError("dialogue_not_found", "Không tìm thấy câu thoại")
@@ -214,6 +231,7 @@ class PanelDialogueService:
         audit_note(target_name=f"Trang {page.page_number}")
         # Kiểm tra chapter rảnh rồi nhả khoá ngay (worker cần ghi vào chapter khi Main đang chờ)
         lock_idle_chapter(self.db, chapter)
+        ensure_dialogues_open(self.db, chapter)
         self.db.commit()
         reading_direction = (
             getattr(req, "reading_direction", None) or project.reading_direction or "rtl"
@@ -279,6 +297,7 @@ class PanelDialogueService:
             raise NotFoundError("panel_not_found", "Không tìm thấy khung tranh trong chapter")
         audit_note(target_name=f"Khung {panel.panel_number}")
         lock_idle_chapter(self.db, chapter)
+        ensure_dialogues_open(self.db, chapter)
         self.db.commit()
 
         self._run_sync(
@@ -394,3 +413,19 @@ class PanelDialogueService:
             confidence=res.get("confidence", 1.0),
             ocr_engine=res.get("ocr_engine", "auto"),
         )
+
+
+def _boxes_changed(current: Sequence[PanelDialogue], items: list[PanelDialogueItem]) -> bool:
+    """Bộ câu gửi lên có thêm, bớt hoặc di chuyển bong bóng so với bộ đang lưu hay không."""
+    rows = {d.id: d for d in current}
+    if len(items) != len(rows) or {i.id for i in items} != rows.keys():
+        return True
+    return any(
+        (i.bbox_x, i.bbox_y, i.bbox_width, i.bbox_height)
+        != (rows[i.id].bbox_x, rows[i.id].bbox_y, rows[i.id].bbox_width, rows[i.id].bbox_height)
+        # Không gửi đa giác thì coi như giữ nguyên
+        or (
+            "polygon_points" in i.model_fields_set and i.polygon_points != rows[i.id].polygon_points
+        )
+        for i in items
+    )

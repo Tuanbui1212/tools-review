@@ -75,6 +75,11 @@ MaterialStage = Literal[
     "dialogues_error",
     "dialogues_partial",
     "dialogues_done",
+    "detecting_characters",
+    "characters_error",
+    "characters_partial",
+    "characters_done",
+    "gate_a_approved",
 ]
 
 
@@ -83,6 +88,8 @@ class MaterialRead(ChapterRead):
 
     stage: MaterialStage
     panels_locked: bool  # đã sang bước đọc thoại: không cắt / sửa khung nữa (D090)
+    # Đã sang bước nhận diện nhân vật: chỉ còn sửa chữ, loại câu thoại (D093)
+    dialogues_locked: bool
     created_by_name: str | None
     panel_count: int
     dialogue_count: int

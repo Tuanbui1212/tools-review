@@ -6,6 +6,8 @@ Mọi nơi đều đi qua ProjectPolicy (M02) để luật phân quyền chỉ c
 - Dự án đã xoá mềm: chỉ xem được, mọi thao tác sửa -> 409 `project_archived` (D061).
 """
 
+from typing import NoReturn
+
 from sqlalchemy import exists, or_, select
 from sqlalchemy.orm import Session
 
@@ -13,6 +15,7 @@ from app.core.audit import audit_note
 from app.core.errors import ConflictError, ForbiddenError, NotFoundError
 from app.models.chapter import Chapter
 from app.models.chapter_panel import ChapterPanel
+from app.models.character import CharacterAppearance
 from app.models.panel_dialogue import PanelDialogue
 from app.models.pipeline_task import PipelineTask
 from app.models.project import Project
@@ -31,6 +34,8 @@ TASK_LABELS = {
     "ai.extract_single_page_dialogues": "nhận diện lời thoại một trang",
     "ai.extract_single_panel_dialogues": "nhận diện lời thoại một khung",
     "ai.ocr_box": "đọc chữ một vùng",
+    "ai.detect_characters": "nhận diện nhân vật",
+    "ai.detect_panel_characters": "nhận diện nhân vật một khung",
 }
 
 
@@ -151,8 +156,47 @@ def ensure_panels_open(db: Session, chapter: Chapter) -> None:
         )
 
 
+def dialogues_locked(db: Session, chapter: Chapter) -> bool:
+    """Đã sang bước 3 (có kết quả nhận diện nhân vật) hay chưa."""
+    if chapter.gate_a_approved_at is not None:
+        return True
+    started = or_(
+        exists().where(
+            ChapterPanel.chapter_id == chapter.id, ChapterPanel.character_status.is_not(None)
+        ),
+        exists().where(CharacterAppearance.chapter_id == chapter.id),
+    )
+    return bool(db.scalar(select(started)))
+
+
+def ensure_not_approved(chapter: Chapter) -> None:
+    """Đã duyệt Gate A thì không sửa gì ở cả ba bước. Gọi sau `lock_idle_chapter`."""
+    if chapter.gate_a_approved_at is not None:
+        raise ConflictError(
+            "gate_a_approved",
+            f"Tư liệu con {chapter.display_id} đã duyệt nhân vật và lời thoại nên không sửa được. "
+            "Hãy bỏ duyệt trước.",
+        )
+
+
+def ensure_dialogues_open(db: Session, chapter: Chapter) -> None:
+    """Đã nhận diện nhân vật thì không quét lại, thêm, xoá, di chuyển bong bóng (D093): người nói
+    gắn theo từng câu thoại sẽ mất. Gọi sau `lock_idle_chapter`."""
+    ensure_not_approved(chapter)
+    if dialogues_locked(db, chapter):
+        raise_dialogues_locked(chapter)
+
+
+def raise_dialogues_locked(chapter: Chapter) -> NoReturn:
+    raise ConflictError(
+        "dialogues_locked",
+        f"Tư liệu con {chapter.display_id} đã sang bước nhận diện nhân vật nên không quét lại, "
+        "thêm, xoá hay di chuyển câu thoại được nữa. Vẫn sửa được chữ và loại câu thoại.",
+    )
+
+
 def lock_idle_chapter(db: Session, chapter: Chapter) -> None:
-    """Khoá dòng chapter rồi kiểm tra chapter không có task cắt khung / OCR đang chạy.
+    """Khoá dòng chapter rồi kiểm tra không có task cắt khung / OCR / nhận diện nhân vật đang chạy.
 
     Gọi trước mọi thao tác ghi lên trang / panel / lời thoại. Khoá giữ tới khi commit,
     nên 2 request cùng lúc (bấm 2 lần) không thể cùng vượt qua kiểm tra.

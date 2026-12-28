@@ -1,6 +1,8 @@
 from sqlalchemy import (
     JSON,
+    REAL,
     BigInteger,
+    Boolean,
     CheckConstraint,
     Float,
     ForeignKey,
@@ -14,6 +16,7 @@ from sqlalchemy.orm import Mapped, backref, mapped_column, relationship
 from app.db.base import Base, IdMixin, TimestampMixin
 
 DIALOGUE_KINDS = ("speech", "thought", "narration", "sfx")
+SPOKEN_KINDS = ("speech", "thought")  # loại câu có người nói (M07)
 
 
 class PanelDialogue(IdMixin, TimestampMixin, Base):
@@ -24,6 +27,17 @@ class PanelDialogue(IdMixin, TimestampMixin, Base):
             name="ck_panel_dialogues_kind",
         ),
         CheckConstraint("dialogue_order >= 1", name="ck_panel_dialogues_order_positive"),
+        CheckConstraint(
+            "NOT (speaker_is_extra AND speaker_character_id IS NOT NULL)",
+            name="ck_panel_dialogues_speaker_one",
+        ),
+        CheckConstraint(
+            "speaker_confidence BETWEEN 0 AND 1", name="ck_panel_dialogues_speaker_confidence"
+        ),
+        CheckConstraint(
+            "speaker_assigned_by IN ('ai', 'user')", name="ck_panel_dialogues_speaker_assigned_by"
+        ),
+        Index("ix_panel_dialogues_speaker_character_id", "speaker_character_id"),
         Index("ix_panel_dialogues_chapter_id", "chapter_id"),
         Index("ix_panel_dialogues_chapter_page_id", "chapter_page_id"),
         Index("ix_panel_dialogues_panel_id", "chapter_panel_id"),
@@ -70,6 +84,16 @@ class PanelDialogue(IdMixin, TimestampMixin, Base):
         server_default="ai",
         nullable=False,
     )
+
+    # Người nói (M07). Cả hai cột đầu trống là "Chưa rõ"
+    speaker_character_id: Mapped[int | None] = mapped_column(
+        BigInteger, ForeignKey("characters.id", ondelete="SET NULL")
+    )
+    speaker_is_extra: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default="false", nullable=False
+    )
+    speaker_confidence: Mapped[float | None] = mapped_column(REAL)
+    speaker_assigned_by: Mapped[str | None] = mapped_column(String(16))
 
     # passive_deletes: để PostgreSQL tự xoá dây chuyền (ON DELETE CASCADE). Không có cờ này,
     # SQLAlchemy gán khoá ngoại = NULL cho bản ghi con khi xoá cha -> lỗi NOT NULL (500).

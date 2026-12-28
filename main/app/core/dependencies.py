@@ -34,6 +34,7 @@ from app.services.audit_log_service import AuditLogService
 from app.services.auth_service import AuthService
 from app.services.chapter_panel_service import ChapterPanelService
 from app.services.chapter_service import ChapterService
+from app.services.character_service import CharacterService
 from app.services.health_service import HealthService
 from app.services.material_service import MaterialService
 from app.services.panel_dialogue_service import PanelDialogueService
@@ -210,6 +211,10 @@ def get_panel_dialogue_service(db: DbSession) -> PanelDialogueService:
         ProjectMemberRepository(db),
         PipelineTaskService(db),
     )
+
+
+def get_character_service(db: DbSession) -> CharacterService:
+    return CharacterService(db, PipelineTaskService(db))
 
 
 def get_project_glossary_service(db: DbSession) -> ProjectGlossaryService:

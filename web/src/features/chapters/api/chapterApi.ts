@@ -10,19 +10,26 @@ import {
 import { getAccessToken } from "../../../shared/features/auth";
 
 import type {
+  Appearance,
+  AppearanceItem,
+  AppearancesAssignPayload,
   Chapter,
   ChapterCreatePayload,
   ChapterListResponse,
   ChapterPage,
   ChapterPanel,
   ChapterUpdatePayload,
+  Character,
+  CharacterPayload,
   DialogueExtractOptions,
+  Face,
   Material,
   PagePanelItem,
   PanelDialogue,
   PanelDialogueItem,
   PipelineTask,
   ProjectGlossary,
+  SpeakerItem,
   UploadFileResult,
   UploadSession,
 } from "../types";
@@ -298,6 +305,57 @@ export const chapterApi = {
 
   deleteDialogue: (chapterId: number, dialogueId: number) =>
     http.delete<void>(`/v1/chapters/${chapterId}/dialogues/${dialogueId}`),
+
+  // Module 07: nhân vật, người nói, duyệt
+  listCharacters: (projectId: number) =>
+    http.get<Character[]>(`/v1/projects/${projectId}/characters`),
+
+  createCharacter: (projectId: number, data: CharacterPayload) =>
+    http.post<Character>(`/v1/projects/${projectId}/characters`, data),
+
+  updateCharacter: (id: number, data: CharacterPayload) =>
+    http.patch<Character>(`/v1/characters/${id}`, data),
+
+  deleteCharacter: (id: number) => http.delete<void>(`/v1/characters/${id}`),
+
+  mergeCharacter: (targetId: number, sourceId: number) =>
+    http.post<Character>(`/v1/characters/${targetId}/merge`, { source_id: sourceId }),
+
+  listCharacterFaces: (id: number, page: number, pageSize = 60) =>
+    http.get<{ items: Face[]; total: number }>(`/v1/characters/${id}/appearances`, {
+      page,
+      page_size: pageSize,
+    }),
+
+  triggerDetectCharacters: (chapterId: number, panelIds?: number[]) =>
+    http.post<PipelineTask>(`/v1/chapters/${chapterId}/detect-characters`, {
+      panel_ids: panelIds ?? null,
+    }),
+
+  detectPanelCharacters: (chapterId: number, panelId: number) =>
+    http.post<Appearance[]>(
+      `/v1/chapters/${chapterId}/panels/${panelId}/detect-characters`,
+      undefined,
+      WORKER_WAIT,
+    ),
+
+  listAppearances: (chapterId: number) =>
+    http.get<Appearance[]>(`/v1/chapters/${chapterId}/appearances`),
+
+  savePanelAppearances: (chapterId: number, panelId: number, appearances: AppearanceItem[]) =>
+    http.put<Appearance[]>(`/v1/chapters/${chapterId}/panels/${panelId}/appearances`, {
+      appearances,
+    }),
+
+  assignAppearances: (chapterId: number, data: AppearancesAssignPayload) =>
+    http.post<Appearance[]>(`/v1/chapters/${chapterId}/appearances/assign`, data),
+
+  setSpeakers: (chapterId: number, speakers: SpeakerItem[]) =>
+    http.put<PanelDialogue[]>(`/v1/chapters/${chapterId}/speakers`, { speakers }),
+
+  approveGateA: (chapterId: number) => http.post<Material>(`/v1/chapters/${chapterId}/gate-a`),
+
+  unapproveGateA: (chapterId: number) => http.delete<Material>(`/v1/chapters/${chapterId}/gate-a`),
 
   listGlossaries: (projectId: number) =>
     http.get<ProjectGlossary[]>(`/v1/projects/${projectId}/glossaries`),
