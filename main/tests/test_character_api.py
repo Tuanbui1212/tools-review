@@ -163,7 +163,7 @@ def test_worker_cannot_write_after_approval(c):
 
 
 def test_samples_only_come_from_confirmed_work(c, db_session):
-    """Tư liệu con sau chỉ học từ ảnh người dùng gán, hoặc tư liệu con đã duyệt."""
+    """Tư liệu con sau chỉ học từ ảnh người dùng gán, nhân vật đã đặt tên, tư liệu con đã duyệt."""
     pages = [p["id"] for p in c.call("GET", f"/chapters/{c.cid}/pages", 200)]
     other = c.material(c.cid, pages, confirm=True)["id"]
     left, right = c.detect()
@@ -179,6 +179,11 @@ def test_samples_only_come_from_confirmed_work(c, db_session):
     c.call("POST", f"{c.base}/gate-a", 200)
     assert sorted(samples()) == sorted([c.luffy, right["character_id"]])
     c.call("DELETE", f"{c.base}/gate-a", 200)
+    assert samples() == [c.luffy]
+    # Đặt tên là đã xác nhận cả nhóm (D095), trừ ảnh đã bấm bỏ qua
+    c.call("PATCH", f"/characters/{right['character_id']}", 200, json={"name": "Makino"})
+    assert sorted(samples()) == sorted([c.luffy, right["character_id"]])
+    c.assign([right["id"]], "ignore")
     assert samples() == [c.luffy]
 
 
@@ -422,3 +427,23 @@ def test_only_editors_can_change(c, login, make_user, db_session):
         for method, path, body in writes:
             c.call(method, path, 404, headers=headers, json=body)
     assert db_session.get(Character, left["character_id"]) is not None
+
+
+def test_merge_suggestions_come_from_the_worker(c, monkeypatch):
+    left, right = c.detect()
+    a, b = left["character_id"], right["character_id"]
+    c.call("PATCH", f"/characters/{b}", 200, json={"name": "Makino"})
+    before = c.people()
+    calls = []
+
+    def run(name, *, queue, kwargs, **_):
+        calls.append((name, queue, kwargs))
+        return [{"source_id": a, "target_id": b}, {"source_id": 999_999, "target_id": b}]
+
+    monkeypatch.setattr("app.services.character_service.run_task_sync", run)
+    path = f"{c.base}/merge-suggestions"
+    assert c.call("GET", path, 200) == [{"source_id": a, "target_id": b}]
+    ((name, queue, sent),) = calls
+    assert (name, queue) == ("ai.suggest_character_merges", "character_fast_queue")
+    assert sent["chapter_id"] == c.mid and b in sent["named_ids"] and a not in sent["named_ids"]
+    assert c.people() == before  # chỉ gợi ý, chưa gộp

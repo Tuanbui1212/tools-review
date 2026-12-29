@@ -200,6 +200,15 @@ def detect_panel_characters(
     return _finish(data, chapter_id, loaded, {panel_id: found or []}, [])
 
 
+@celery_app.task(name="ai.suggest_character_merges")
+def suggest_character_merges(
+    chapter_id: int, named_ids: list[int], **_: Any
+) -> list[dict[str, int]]:
+    """Các cặp nhân vật có vẻ là cùng một người. Chỉ đọc, người dùng tự quyết có gộp không."""
+    loaded = get_data_client().load_characters(chapter_id, vision.EMBEDDING_MODEL)
+    return recognizer.suggest_merges(loaded, vision.EMBEDDING_MODEL, named_ids)
+
+
 @celery_app.task(name="ai.embed_character_box")
 def embed_character_box(chapter_id: int, **_: Any) -> dict[str, Any]:
     """Lấy đặc trưng cho các vùng người dùng vừa vẽ, để lần sau tự nhận ra nhân vật đó."""

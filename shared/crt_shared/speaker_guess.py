@@ -18,7 +18,10 @@ Box = Sequence[float]  # x1, y1, x2, y2
 def guess_speaker(
     bubble: Box, heads: Sequence[tuple[Box, Any]], panel_size: tuple[float, float]
 ) -> tuple[Any, float] | None:
-    """Người nói là đầu gần bong bóng nhất. None: không có ai, hoặc hai người gần ngang nhau."""
+    """Người nói là đầu gần bong bóng nhất. None: không có ai, hoặc hai người gần ngang nhau.
+
+    Hai đầu đã rõ là cùng một người (khung có nhiều hình nhỏ) thì không tính là phân vân.
+    """
     diagonal = max(math.hypot(*panel_size), 1.0)
 
     def gap(head: Box) -> float:
@@ -33,9 +36,11 @@ def guess_speaker(
     if not near:
         return None
     score = 0.95 - near[0][0]
-    if len(near) > 1:
-        margin = near[1][0] - near[0][0]
+    who = near[0][1]
+    others = [g for g, other in near[1:] if who is None or other != who]
+    if others:
+        margin = others[0] - near[0][0]
         if margin < SPEAKER_MARGIN:
             return None
         score = min(score, 0.6 + margin)
-    return near[0][1], round(min(0.95, max(0.05, score)), 3)
+    return who, round(min(0.95, max(0.05, score)), 3)

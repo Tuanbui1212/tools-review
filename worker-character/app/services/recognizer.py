@@ -1,5 +1,6 @@
 """Nhận diện nhân vật của một tư liệu con: ghép model (vision) với luật (matching)."""
 
+from collections import Counter
 from collections.abc import Sequence
 from typing import Any
 
@@ -9,6 +10,8 @@ from crt_shared.speaker_guess import SPOKEN_KINDS, guess_speaker
 
 from app.services import matching as m
 from app.services import vision
+
+MAX_SUGGEST_SAMPLES = 20  # ảnh mẫu mỗi người ở tư liệu con khác, đủ để so mà vẫn nhanh
 
 
 def detect_panel(
@@ -20,7 +23,7 @@ def detect_panel(
     fixed = [m.xyxy(k) for k in kept]
     heads = []
     for box, score in vision.detect_heads(image):
-        if m.bubble_cover(box, covers) >= m.MAX_BUBBLE_COVER:
+        if m.bubble_cover(box, covers) >= m.MAX_BUBBLE_COVER or m.is_bubble(box, score, covers):
             continue
         if any(m.iou(box, k) > m.SAME_BOX_IOU for k in fixed):
             continue
@@ -84,17 +87,46 @@ def assign_characters(
         return next((r["character_id"] for r in same), None)
 
     sub = distance[np.ix_(rest, rest)]
-    groups = [g for g in m.cluster(sub) if len(g) > 1]  # xuất hiện một lần: để "Chưa rõ"
+    votes = [before(i) for i in rest]
+    groups = m.absorb(sub, m.cluster(sub), votes)
+    groups = [g for g in groups if len(g) > 1]  # xuất hiện một lần: để "Chưa rõ"
     groups.sort(key=lambda g: (-len(g), g[0]))  # người xuất hiện nhiều được đánh số trước
     for number, group in enumerate(groups):
         # Chạy lại thì giữ nhân vật cũ (có thể đã được đặt tên), không sinh người mới. Hai nhóm
         # cùng về một người là người dùng đã gộp chúng, phải giữ nguyên
-        owner = m.previous_owner([before(rest[k]) for k in group])
+        owner = m.previous_owner([votes[k] for k in group])
         for k in group:
             head = items[rest[k]][1]
             head["character"] = ("new", number) if owner is None else ("id", owner)
             others = [sub[k, j] for j in group if j != k]
-            head["match_confidence"] = m.confidence(float(np.mean(others)), m.CLUSTER_THRESHOLD)
+            head["match_confidence"] = m.confidence(
+                float(np.mean(others)), m.CLUSTER_CONFIDENCE_SCALE
+            )
+
+
+def suggest_merges(
+    loaded: dict[str, Any], model: str, named: Sequence[int]
+) -> list[dict[str, int]]:
+    """Nhóm chưa đặt tên của tư liệu con này có vẻ là ai (kể cả người ở tư liệu con khác)."""
+    faces = [
+        (r["character_id"], r["embedding"])
+        for r in loaded["appearances"]
+        if r["character_id"] is not None
+        and r["embedding"] is not None
+        and r["embedding_model"] == model
+        and not r["is_ignored"]
+    ]
+    sources = {owner for owner, _ in faces}
+    used: Counter[int] = Counter()
+    for sample in loaded["samples"]:
+        used[sample["character_id"]] += 1
+        if used[sample["character_id"]] <= MAX_SUGGEST_SAMPLES:
+            faces.append((sample["character_id"], sample["embedding"]))
+    if len({owner for owner, _ in faces}) < 2:
+        return []
+    distance = vision.distances(np.array([e for _, e in faces], dtype=np.float32))
+    pairs = m.suggest_merges(distance, [owner for owner, _ in faces], sources, set(named))
+    return [{"source_id": source, "target_id": target} for source, target in pairs]
 
 
 def assign_speakers(

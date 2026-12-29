@@ -15,7 +15,7 @@ from app.core.audit import audit_changes, audit_note
 from app.core.errors import BadRequestError, ConflictError, NotFoundError
 from app.integrations.file_storage import get_file_storage
 from app.integrations.queues import CHARACTER_FAST_QUEUE, CHARACTER_QUEUE
-from app.integrations.task_queue import send_task
+from app.integrations.task_queue import run_task_sync, send_task
 from app.models.chapter import Chapter
 from app.models.chapter_panel import ChapterPanel
 from app.models.character import Character, CharacterAppearance
@@ -211,6 +211,22 @@ class CharacterService:
         )
         self.db.expire_all()
         return self._of_panel(panel_id)
+
+    def suggest_merges(self, actor: User, chapter_id: int) -> list[dict[str, int]]:
+        """Hỏi worker các cặp nhân vật có vẻ là cùng một người. Không ghi gì."""
+        _, project = self.access.studio_for_edit(actor, chapter_id)
+        people = {r[0].id: r[0].is_named for r in self.characters.list_with_counts(project.id)}
+        self.db.commit()  # không giữ kết nối DB trong lúc chờ
+        pairs = run_task_sync(
+            "ai.suggest_character_merges",
+            queue=CHARACTER_FAST_QUEUE,
+            kwargs={
+                "chapter_id": chapter_id,
+                "named_ids": [i for i, is_named in people.items() if is_named],
+            },
+            timeout=SYNC_TIMEOUT_S,
+        )
+        return [p for p in pairs if p["source_id"] in people and p["target_id"] in people]
 
     def _ensure_detectable(self, chapter: Chapter) -> Sequence[ChapterPanel]:
         ensure_not_approved(chapter)

@@ -25,17 +25,20 @@ _AUTO_NAME_RE = re.compile(r"^nhân vật (\d+)$", re.IGNORECASE)
 def load_chapter(store: PipelineStore, chapter_id: int, model: str) -> dict[str, Any]:
     """Mọi thứ worker cần: khung, câu thoại, vùng đang có, ảnh mẫu của nhân vật trong dự án."""
     chapter = store.active_chapter(chapter_id)
-    a, d, c = (store.t[n] for n in ("character_appearances", "panel_dialogues", "chapters"))
+    a, d, c, ch = (
+        store.t[n] for n in ("character_appearances", "panel_dialogues", "chapters", "characters")
+    )
     panels = store._panels_of_chapter(chapter_id)
     dialogues = store._dialogues(d.c.chapter_id == chapter_id)
     rows = store.db.execute(
         select(a).where(a.c.chapter_id == chapter_id).order_by(a.c.id)
     ).mappings()
-    # Ảnh mẫu: người dùng đã xác nhận, hoặc nằm trong tư liệu con đã duyệt. Vùng máy tự gán mà
-    # chưa ai duyệt không làm mẫu, để lỗi không lan sang tư liệu con sau.
+    # Ảnh mẫu (D095): người dùng đã xác nhận, nằm trong tư liệu con đã duyệt, hoặc của nhân vật
+    # đã đặt tên. Nhóm "Nhân vật N" chưa ai đụng tới không làm mẫu, để lỗi không lan sang sau.
     samples = store.db.execute(
         select(a.c.character_id, a.c.embedding)
         .join(c, c.c.id == a.c.chapter_id)
+        .join(ch, ch.c.id == a.c.character_id)
         .where(
             c.c.project_id == chapter["project_id"],
             c.c.deleted_at.is_(None),
@@ -44,7 +47,11 @@ def load_chapter(store: PipelineStore, chapter_id: int, model: str) -> dict[str,
             a.c.is_ignored.is_(False),
             a.c.embedding.is_not(None),
             a.c.embedding_model == model,
-            or_(a.c.assigned_by == "user", c.c.gate_a_approved_at.is_not(None)),
+            or_(
+                a.c.assigned_by == "user",
+                c.c.gate_a_approved_at.is_not(None),
+                ch.c.is_named,
+            ),
         )
         .order_by(a.c.id.desc())
     ).mappings()

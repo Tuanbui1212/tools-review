@@ -78,6 +78,8 @@ export function useCharacterActions(projectId: number, chapterId: number) {
         chapterApi.mergeCharacter(targetId, sourceId),
       onSettled,
     }),
+    /** Chỉ hỏi, không đổi dữ liệu nên không tải lại gì */
+    suggestMerges: useMutation({ mutationFn: () => chapterApi.listMergeSuggestions(chapterId) }),
     assign: useMutation({
       mutationFn: (data: AppearancesAssignPayload) => chapterApi.assignAppearances(chapterId, data),
       onSettled,

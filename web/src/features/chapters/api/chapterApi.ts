@@ -21,6 +21,7 @@ import type {
   ChapterUpdatePayload,
   Character,
   CharacterPayload,
+  MergeSuggestion,
   DialogueExtractOptions,
   Face,
   Material,
@@ -320,6 +321,9 @@ export const chapterApi = {
 
   mergeCharacter: (targetId: number, sourceId: number) =>
     http.post<Character>(`/v1/characters/${targetId}/merge`, { source_id: sourceId }),
+
+  listMergeSuggestions: (chapterId: number) =>
+    http.get<MergeSuggestion[]>(`/v1/chapters/${chapterId}/merge-suggestions`),
 
   listCharacterFaces: (id: number, page: number, pageSize = 60) =>
     http.get<{ items: Face[]; total: number }>(`/v1/characters/${id}/appearances`, {

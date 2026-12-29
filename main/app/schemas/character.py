@@ -59,6 +59,13 @@ class CharacterRead(BaseModel):
     updated_at: datetime
 
 
+class MergeSuggestion(BaseModel):
+    """Nhân vật `source_id` có vẻ chính là `target_id`."""
+
+    source_id: int
+    target_id: int
+
+
 class CharacterCreate(BaseModel):
     name: Name
     gender: Gender = "unknown"

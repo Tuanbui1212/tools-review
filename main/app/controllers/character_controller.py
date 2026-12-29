@@ -21,6 +21,7 @@ from app.schemas.character import (
     CharacterUpdate,
     DetectCharactersRequest,
     FaceRead,
+    MergeSuggestion,
     PanelAppearancesUpdate,
     SpeakersUpdate,
 )
@@ -143,6 +144,14 @@ def trigger_detect_characters(
     """Nhận diện nhân vật và người nói cho cả tư liệu con, hoặc các khung chỉ định."""
     task = service.trigger_detect(actor, chapter_id, body.panel_ids if body else None)
     return PipelineTaskRead.model_validate(task)
+
+
+@router.get("/chapters/{chapter_id}/merge-suggestions", response_model=list[MergeSuggestion])
+def list_merge_suggestions(
+    chapter_id: int, actor: CurrentUser, service: ServiceDep
+) -> list[dict[str, int]]:
+    """Các cặp nhân vật có vẻ là cùng một người, giống nhất trước. Chỉ gợi ý, không gộp."""
+    return service.suggest_merges(actor, chapter_id)
 
 
 @router.post(

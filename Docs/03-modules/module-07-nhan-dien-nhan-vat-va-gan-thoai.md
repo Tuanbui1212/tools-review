@@ -38,7 +38,8 @@ Người dùng rà soát → bấm "Duyệt"
 
 ### 3.1. So khớp và gom nhóm
 
-- Ảnh mẫu của một nhân vật là các vùng người dùng đã xác nhận, hoặc nằm trong tư liệu con đã duyệt. Vùng máy tự gán mà chưa ai duyệt **không** làm mẫu, để lỗi không lan sang chapter sau.
+- Ảnh mẫu của một nhân vật (D095) là các vùng người dùng đã gán, nằm trong tư liệu con đã duyệt, hoặc thuộc **nhân vật đã đặt tên**. Nhóm "Nhân vật N" chưa đặt tên và chưa duyệt **không** làm mẫu, để lỗi không lan sang chapter sau.
+- Vì vậy nên gỡ các mặt lẫn trong nhóm trước khi đặt tên: mặt sai trong nhóm đã đặt tên cũng thành mẫu.
 - Giống hai nhân vật ở mức gần bằng nhau thì để "Chưa rõ".
 - Vùng quá nhỏ hoặc quá mờ vẫn được lưu nhưng không dùng để gom nhóm.
 - Nhóm chỉ có một lần xuất hiện không tự thành nhân vật mới, để danh sách không đầy người qua đường. Các vùng này nằm ở mục "Chưa rõ".
@@ -96,6 +97,7 @@ Thêm folder `worker-character/`, theo hướng tách worker theo chức năng (
 | `ai.detect_characters` | Cả tư liệu con, hoặc danh sách khung lỗi |
 | `ai.detect_panel_characters` | Nhận diện lại một khung |
 | `ai.embed_character_box` | Lấy đặc trưng cho vùng người dùng vẽ thêm |
+| `ai.suggest_character_merges` | Tìm các cặp nhân vật có vẻ là cùng một người, chỉ đọc |
 
 Khung lỗi tự thử lại tối đa 3 lần, các khung khác chạy tiếp, kết quả cũ của khung lỗi giữ nguyên. Mọi khung đều lỗi hoặc bấm Huỷ thì không ghi gì. Giống M05, M06.
 
@@ -254,13 +256,44 @@ Lỗi 409 riêng: `dialogues_not_ready`, `dialogues_locked`, `gate_a_approved`, 
 
 ### Bước 2 đến 5 đã làm (2026-12-28)
 
-- `worker-character` chạy đủ ba task ở mục 5. Đoán người nói nằm ở `shared/crt_shared/speaker_guess.py`, worker và Main dùng chung một bản.
+- `worker-character` chạy đủ các task ở mục 5. Đoán người nói nằm ở `shared/crt_shared/speaker_guess.py`, worker và Main dùng chung một bản.
 - **Ngưỡng dùng thật**, theo thang cố định thay cho thứ hạng: khoảng cách = `(d_v2/0,1811 + d_b36/0,2294) / 2`. Gom nhóm khi ≤ **0,46**. Khớp người đã biết khi trung bình 3 ảnh mẫu gần nhất ≤ **0,50** và cách người đứng nhì ít nhất 0,05.
 - Đo lại bằng worker thật trên cùng 60 khung: 93% ảnh trong nhóm đúng người, người nói đúng 79% (44 / 56 câu), 4,7 giây mỗi khung (chậm nhất 15 giây), tốn tối đa 1,44 GB RAM.
 - Lưu vùng nhân vật thì Main đoán lại người nói của khung đó, trừ câu người dùng đã chọn.
 - Gộp vào một nhân vật chưa đặt tên thì lấy tên thật của người kia. Cả hai đều có tên thì tên bị gộp thành tên gọi khác.
 - Còn khung lỗi vẫn duyệt được, hộp duyệt ghi rõ số khung.
 - Có nút "Nhận diện lại khung này" ngoài nút cho cả tư liệu con và cho các khung lỗi.
+
+### Chỉnh lại sau lần quét thật đầu tiên (2026-12-29)
+
+Quét đủ 201 khung của `1-C002`: 26 phút, 400 vùng, 53 nhóm. Người dùng gộp tay còn 28 nhóm, và lần gộp đó được dùng làm đáp án để đo lại.
+
+| | Trước | Sau |
+|---|---|---|
+| Số nhóm | 53 | 43 |
+| Nhóm của 6 nhân vật chính (lý tưởng là 6) | 34 | 26 |
+| Mặt nằm nhầm nhóm | 8 | 6 |
+| Mặt của 6 nhân vật chính được xếp nhóm (trên 187) | 184 | 175 |
+| Câu có người nói | 219 | 227 |
+
+- **Gom nhóm:** ngưỡng đầu giảm từ 0,46 xuống **0,42**. Sau đó nhập nhóm nhỏ vào nhóm từ 8 mặt trở lên, khi trung bình 5 mặt gần nhất ≤ 0,42 và cách nhóm đứng nhì ít nhất 0,10. Nới lên 0,46 thì mặt nhầm tăng lên hơn 20. Hai nhóm đã thuộc hai nhân vật khác nhau thì không tự nhập.
+- **Gợi ý gộp:** task `ai.suggest_character_merges` tính lúc người dùng bấm, chỉ đọc, ngưỡng 0,50. Không gợi ý gộp người đã đặt tên. Tính thử trên kết quả mới: khoảng 24 gợi ý, 10 cặp đúng. Cặp đã bấm "Khác người" chỉ nhớ trên trình duyệt đang dùng.
+- **Bong bóng nhận nhầm thành đầu:** bỏ vùng có độ chắc chắn ≤ 0,52 mà ôm trọn một bong bóng chiếm từ 20% vùng. Loại đúng 2 vùng nhầm, không mất đầu thật nào.
+- **Người nói:** hai đầu gần nhất là cùng một người thì không coi là phân vân.
+- Số liệu lấy từ một chapter duy nhất, `1-C001` và `1-C002` có cùng nội dung. Cần đo lại trên chapter khác.
+
+### Dùng lại nhân vật đã đặt tên (2026-12-29, D095)
+
+Trước đó, gộp và đặt tên ở `1-C002` không giúp gì cho `1-C001`: vẫn ra 41 nhóm. Đo lại trên 305 mặt của `1-C002`, đáp án là các nhóm người dùng gộp, bổ sung nhãn bằng mắt:
+
+| Cách thử | Kết quả |
+|---|---|
+| Hiện tại | 7 nhân vật chính bị tách thành 29 nhóm, 7 mặt nhầm người |
+| Nới ngưỡng, đổi cách gom (k láng giềng, xếp hạng lại) | Không dùng. Bớt nhóm rõ rệt thì mặt nhầm tăng lên khoảng 20 đến 30 |
+| Thêm ảnh lật ngang | Không dùng. 25 đến 27 nhóm nhưng 11 đến 16 mặt nhầm, chậm gấp đôi |
+| **Lấy người đã đặt tên làm mẫu** (biết nửa chapter, nhận nửa còn lại) | **Dùng.** 64% và 81% mặt của nhân vật chính về đúng tên, 6% và 3% nhầm người |
+
+Lần đầu của mỗi bộ truyện vẫn phải gộp tay. Số liệu từ một chapter, cần đo lại trên chapter khác nội dung.
 
 ### Kết quả thử model (2026-12-27, đã chốt ở D094)
 

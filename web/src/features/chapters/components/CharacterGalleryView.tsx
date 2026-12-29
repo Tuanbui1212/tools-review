@@ -12,6 +12,7 @@ import type {
   CharacterPayload,
   Gender,
 } from "../types";
+import { MergeSuggestions } from "./CharacterMergeSuggestions";
 import { characterColor, CharacterAvatar, FaceCrop, NewCharacterModal } from "./characterUi";
 
 /** Mục đang mở: một nhân vật, "Chưa rõ" hoặc "Bỏ qua" */
@@ -49,6 +50,7 @@ export function GalleryView({
   const [naming, setNaming] = useState<"character" | "split" | null>(null);
   const [editing, setEditing] = useState<Character | null>(null);
   const [merging, setMerging] = useState<Character | null>(null);
+  const [suggesting, setSuggesting] = useState(false);
 
   const panelById = useMemo(() => new Map(panels.map((p) => [p.id, p])), [panels]);
   const groups = useMemo(() => {
@@ -94,6 +96,9 @@ export function GalleryView({
         <div style={{ display: "flex", gap: 8, marginBottom: 12, alignItems: "center" }}>
           {canEditCharacters && (
             <Button onClick={() => setNaming("character")}>Thêm nhân vật</Button>
+          )}
+          {canEdit && canEditCharacters && (
+            <Button onClick={() => setSuggesting(true)}>Gợi ý gộp</Button>
           )}
           {onlyUnnamed && (
             <Tag closable color="warning" onClose={onClearUnnamed}>
@@ -149,6 +154,15 @@ export function GalleryView({
           onClose={() => setNaming(null)}
           onSubmit={(name) => run(actions.create.mutateAsync({ name }), `Đã thêm ${name}`)}
         />
+        {suggesting && (
+          <MergeSuggestions
+            characters={characters}
+            faces={groups}
+            panelById={panelById}
+            actions={actions}
+            onClose={() => setSuggesting(false)}
+          />
+        )}
       </div>
     );
   }

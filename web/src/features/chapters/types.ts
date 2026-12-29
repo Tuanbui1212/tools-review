@@ -318,6 +318,12 @@ export interface Character {
   dialogue_count: number;
 }
 
+/** Nhân vật `source_id` có vẻ chính là `target_id` */
+export interface MergeSuggestion {
+  source_id: number;
+  target_id: number;
+}
+
 export interface CharacterPayload {
   name?: string;
   gender?: Gender;

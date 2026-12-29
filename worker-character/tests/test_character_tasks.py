@@ -240,3 +240,20 @@ def test_embedding_for_drawn_boxes(use):
     ]
     assert tasks.embed_character_box.run(1) == {"saved": 2}
     assert data.embedded == [(1, [4.0]), (2, None)]
+
+
+def test_merge_suggestions_compare_with_people_of_other_materials(use):
+    data = use({1: []})
+    face = {"embedding_model": vision.EMBEDDING_MODEL}
+    data.loaded["appearances"] = [
+        _appearance(1, 1, 0, 5, embedding=[1.0], **face),
+        _appearance(2, 1, 200, 5, embedding=[1.0], is_ignored=True, **face),
+        _appearance(3, 1, 400, 6, embedding=[9.0], **face),
+        _appearance(4, 1, 600, 6),  # mặt nhỏ, không có đặc trưng
+    ]
+    data.loaded["samples"] = [{"character_id": 7, "embedding": [1.1]}] * 25
+    ask = tasks.suggest_character_merges.run
+    assert ask(1, [7]) == [{"source_id": 5, "target_id": 7}]
+    data.loaded["samples"], data.loaded["appearances"] = [], data.loaded["appearances"][:1]
+    assert ask(1, []) == []
+    assert data.saved is None

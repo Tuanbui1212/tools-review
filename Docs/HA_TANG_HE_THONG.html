@@ -996,7 +996,7 @@ $('era').onclick=e=>{const v=svg.classList.toggle('all');e.currentTarget.setAttr
   <li><b>Lấy đặc trưng</b><span>Mỗi cái đầu thành một dãy số mô tả ngoại hình. Đầu nhỏ hơn 40 px vẫn lưu nhưng không đem so.</span></li>
   <li><b>So với người đã biết</b><span>Đủ giống một nhân vật của dự án thì gán luôn. Giống hai người ngang nhau thì để "Chưa rõ".</span></li>
   <li><b>Gom người lạ</b><span>Các đầu giống nhau thành "Nhân vật 1", "Nhân vật 2"… Chỉ xuất hiện một lần thì để "Chưa rõ".</span></li>
-  <li><b>Đoán người nói</b><span>Câu thoại, suy nghĩ: chọn người gần bong bóng nhất. Hai người gần ngang nhau thì "Chưa rõ".</span></li>
+  <li><b>Đoán người nói</b><span>Câu thoại, suy nghĩ: chọn người gần bong bóng nhất. Hai người khác nhau gần ngang nhau thì "Chưa rõ".</span></li>
   <li><b>Lưu một lần</b><span>Tìm xong khung nào thì Web hiện khung đó, xong hết mới ghi vào DB.</span></li>
 </ol>
 </div>
@@ -1006,9 +1006,9 @@ $('era').onclick=e=>{const v=svg.classList.toggle('all');e.currentTarget.setAttr
 <div class="wrap">
 <h2>Quy tắc chính</h2>
 <div class="grid2">
-  <div class="note"><h3>Nhân vật dùng chung cả dự án</h3><p>Đặt tên một lần. Tư liệu con sau tự nhận ra, dựa trên các ảnh bạn đã xác nhận hoặc nằm trong bản đã duyệt.</p></div>
+  <div class="note"><h3>Nhân vật dùng chung cả dự án</h3><p>Gộp và đặt tên một lần. Tư liệu con sau tự nhận ra, dựa trên ảnh của nhân vật đã đặt tên, ảnh bạn gán tay, hoặc ảnh trong bản đã duyệt (D095). Nên gỡ mặt lẫn trong nhóm trước khi đặt tên.</p></div>
   <div class="note"><h3>Máy không ghi đè phần bạn sửa</h3><p>Chạy lại thì tên, vùng, người nói bạn đã chọn còn nguyên. Chỉ phần máy tự làm được làm lại.</p></div>
-  <div class="note"><h3>Tách nhầm tốt hơn gộp nhầm</h3><p>Một người có thể bị tách thành 2, 3 nhóm, ví dụ lúc đội mũ hay quay lưng. Bấm Gộp là xong.</p></div>
+  <div class="note"><h3>Tách nhầm tốt hơn gộp nhầm</h3><p>Một người có thể bị tách thành 2, 3 nhóm, ví dụ lúc đội mũ hay quay lưng. Nút <b>Gợi ý gộp</b> đưa ra các cặp có vẻ là cùng một người, bạn chọn Gộp hoặc Khác người.</p></div>
   <div class="note"><h3>Sửa vùng thì máy đoán lại người nói</h3><p>Chỉ trong khung đó, và chỉ với câu bạn chưa tự chọn.</p></div>
 </div>
 </div>
@@ -1090,6 +1090,7 @@ $('era').onclick=e=>{const v=svg.classList.toggle('all');e.currentTarget.setAttr
 <tr><td>Nhận diện cả tư liệu con, hoặc chỉ khung lỗi</td><td><code>POST /chapters/{id}/detect-characters</code></td></tr>
 <tr><td>Nhận diện lại một khung</td><td><code>POST /chapters/{id}/panels/{panel_id}/detect-characters</code></td></tr>
 <tr><td>Nhân vật của dự án</td><td><code>GET</code>, <code>POST /projects/{id}/characters</code></td></tr>
+<tr><td>Hỏi các cặp nên gộp (chỉ đọc)</td><td><code>GET /chapters/{id}/merge-suggestions</code></td></tr>
 <tr><td>Sửa, xoá, gộp nhân vật</td><td><code>PATCH</code>, <code>DELETE /characters/{id}</code>, <code>POST /characters/{id}/merge</code></td></tr>
 <tr><td>Mọi ảnh của một nhân vật</td><td><code>GET /characters/{id}/appearances</code></td></tr>
 <tr><td>Vùng nhân vật: xem, lưu một khung, gán nhiều ảnh</td><td><code>GET /chapters/{id}/appearances</code>, <code>PUT /chapters/{id}/panels/{panel_id}/appearances</code>, <code>POST /chapters/{id}/appearances/assign</code></td></tr>
